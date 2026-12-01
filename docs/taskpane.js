@@ -167,6 +167,7 @@
     const addr = a => (a && a.emailAddress) || '';
     showEmail({
       messageId: item.itemId,
+      internetMessageId: item.internetMessageId || '',
       conversationId: item.conversationId,
       itemType: item.itemType,
       itemClass: item.itemClass,
@@ -198,27 +199,66 @@
       if (record) { setCard({ kind: 'filed', ...record, earlier: true }); return; }
       const hdsInSubject = M.extractHdNumbers(email.subject);
       if (autoOn() && hasFileLink() && hdsInSubject.length === 1) {
+        // The flow itself checks the thread: saves, replaces with this newer email, or says already saved.
         fileNow(hdsInSubject[0], true);
-      } else if (hdsInSubject.length === 0 && hasSearchLink()) {
-        // No HD number: look for a clear clue (same thread or same client filed before).
+      } else if (hdsInSubject.length === 0 && hasFileLink() && state.mode === 'outlook' && email.conversationId) {
+        // No HD number: is this thread already saved to a project?
         setCard({ kind: 'looking' });
-        findClue(email, (clue, candidates) => {
+        checkThread(email, thread => {
           if (token !== state.token) return;
-          (candidates || []).forEach(c => addStub(c.hd, c.job));
-          if (clue) {
-            state.selectedHd = clue.hd;
-            setCard({ kind: 'suggest', ...clue });
-          } else if (candidates && candidates.length && state.mode === 'outlook') {
-            // No clear winner: show the likely projects to pick from.
-            state.result = { ...state.result, autoSelect: null,
-              suggestions: candidates.map(c => ({ project: projectByHd(c.hd), reason: c.why })) };
-            setCard({ kind: 'choose' });
-          } else {
-            setCard({ kind: 'choose', noClue: true });
-          }
+          if (!thread) { lookForClue(email, token); return; }
+          addStub(thread.HDNumber);
+          if (isNewer(email, thread) && autoOn()) fileNow(thread.HDNumber, true, true);
+          else if (isNewer(email, thread)) { state.selectedHd = thread.HDNumber; setCard({ kind: 'suggest', hd: thread.HDNumber, job: '', why: 'This thread is saved there. This email is newer: update the saved copy?' }); }
+          else setCard({ kind: 'already', hd: thread.HDNumber, where: folderOf(thread.FilePath), by: thread.FiledBy, at: thread.LastReceived, sameMessage: sameMessage(email, thread) });
         });
+      } else if (hdsInSubject.length === 0 && hasSearchLink()) {
+        lookForClue(email, token);
       } else {
         setCard({ kind: 'choose' });
+      }
+    });
+  }
+
+  // ---------- Saved threads (Project Email Register) ----------
+
+  // Asks the filing flow whether this thread is saved (no file is sent). cb(thread row or null).
+  function checkThread(email, cb) {
+    fetch(fileUrl(), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ checkOnly: true, conversationId: email.conversationId }),
+    })
+      .then(r => (r.ok ? r.json() : null))
+      .then(res => {
+        const rows = (res && (res.threads || [])) || [];
+        cb(rows.length ? rows[0] : null);
+      })
+      .catch(() => cb(null));
+  }
+  const sameMessage = (email, t) => !!(email.internetMessageId && t.LastMessageId && email.internetMessageId === t.LastMessageId);
+  // Newer = a different email, received more than a minute after the saved one.
+  const isNewer = (email, t) => !sameMessage(email, t)
+    && Date.parse(email.date || 0) > Date.parse(t.LastReceived || 0) + 60000;
+  const folderOf = p => String(p || '').replace(/^\/?Shared Documents\//, '').replace(/\/[^/]*$/, '').replace(/\//g, ' › ') || 'Emails';
+
+  // No HD number and no saved thread: look for a clear clue (same topic or same client filed before).
+  function lookForClue(email, token) {
+    if (!hasSearchLink()) { setCard({ kind: 'choose' }); return; }
+    setCard({ kind: 'looking' });
+    findClue(email, (clue, candidates) => {
+      if (token !== state.token) return;
+      (candidates || []).forEach(c => addStub(c.hd, c.job));
+      if (clue) {
+        state.selectedHd = clue.hd;
+        setCard({ kind: 'suggest', ...clue });
+      } else if (candidates && candidates.length && state.mode === 'outlook') {
+        // No clear winner: show the likely projects to pick from.
+        state.result = { ...state.result, autoSelect: null,
+          suggestions: candidates.map(c => ({ project: projectByHd(c.hd), reason: c.why })) };
+        setCard({ kind: 'choose' });
+      } else {
+        setCard({ kind: 'choose', noClue: true });
       }
     });
   }
@@ -354,14 +394,20 @@
 
   // ---------- Filing ----------
 
-  function fileNow(hd, automatic) {
+  function fileNow(hd, automatic, threadUpdate) {
     const token = state.token;
     const email = state.email;
-    setCard({ kind: 'filing', hd, automatic });
-    sendToFlow(hd, email, (err, where, name) => {
+    setCard({ kind: 'filing', hd, automatic, threadUpdate });
+    sendToFlow(hd, email, (err, where, name, info) => {
       if (token !== state.token) return;
       if (err) { setCard({ kind: 'error', hd, message: err }); return; }
-      const rec = { hd, where, name, at: new Date().toISOString() };
+      info = info || {};
+      if (info.status === 'already') {
+        // This email (or a newer one in the thread) is already saved: nothing new was saved.
+        setCard({ kind: 'already', hd, where, by: info.FiledBy, at: info.LastReceived, sameMessage: !!info.sameMessage });
+        return;
+      }
+      const rec = { hd, where, name, at: new Date().toISOString(), updated: info.status === 'updated' };
       writeFiledMarker(rec);
       state.filedLog.push({
         messageId: email.messageId, conversationId: email.conversationId, hdNumber: hd,
@@ -399,6 +445,7 @@
           receivedDateTime: email.date,
           from: email.from,
           conversationId: email.conversationId,
+          internetMessageId: email.internetMessageId || '',
           filedBy: (Office.context.mailbox.userProfile || {}).emailAddress || '',
           emlBase64: res.value,
         }),
@@ -408,8 +455,8 @@
           if (!ok) { cb(text || `Not filed (error ${status}).`); return; }
           let info = {};
           try { info = JSON.parse(text); } catch (e) { /* plain text */ }
-          const where = (info.Path || '').replace(/^\/Shared Documents\//, '').replace(/\/[^/]*$/, '').replace(/\//g, ' › ') || 'Emails';
-          cb(null, where, info.Name || '');
+          const where = folderOf(info.Path || info.FilePath || '');
+          cb(null, where, info.Name || '', info);
         })
         .catch(() => cb('Could not reach the filing flow. Check your connection and the link in Settings.'));
     });
@@ -478,12 +525,22 @@
           ${hasFileLink() ? '' : '<p class="help">Add the filing flow link in Settings (⚙ at the top) first.</p>'}</div>`;
         break;
       case 'filing':
-        html = statusHtml('', '<span class="spinner"></span>', `Filing to ${esc(c.hd)}…`,
-          c.automatic ? 'HD number found in the subject. Saving the email and attachments.' : 'Saving the email and attachments.');
+        html = statusHtml('', '<span class="spinner"></span>', `${c.threadUpdate ? 'Updating thread in' : 'Filing to'} ${esc(c.hd)}…`,
+          c.threadUpdate ? 'This thread is saved there and this email is newer. Replacing the saved copy.'
+            : c.automatic ? 'HD number found in the subject. Saving the email and attachments.' : 'Saving the email and attachments.');
+        break;
+      case 'already':
+        html = statusHtml('ok', '✓', `Already saved to ${esc(c.hd)}`,
+          `${c.sameMessage ? 'This email' : 'This thread (with a newer email)'} is already saved`
+          + `${c.by ? ' by ' + esc(String(c.by).replace(/@.*$/, '')) : ''}${c.at ? ' on ' + nzDate(c.at) : ''}`
+          + ` · ${esc(c.where || 'Emails')}. Nothing new was saved.`)
+          + (state.chooserOpen ? chooserHtml('File a copy to another project')
+            : '<button type="button" id="other-btn" class="link-btn">File a copy to another project</button>');
         break;
       case 'filed':
-        html = statusHtml('ok', '✓', `${c.earlier ? 'Filed' : 'Saved'} to ${esc(c.hd)}`,
-          `${esc(c.where || 'Emails')}${c.name ? ' · ' + esc(c.name) : ''}${c.earlier && c.at ? ' · ' + nzDate(c.at) : ''}`)
+        html = statusHtml('ok', '✓', `${c.updated ? 'Thread updated in' : c.earlier ? 'Filed' : 'Saved'} to ${esc(c.hd)}`.replace('updated in to', 'updated in'),
+          `${esc(c.where || 'Emails')}${c.name ? ' · ' + esc(c.name) : ''}${c.earlier && c.at ? ' · ' + nzDate(c.at) : ''}`
+          + (c.updated ? '<br>Replaced the older copy with this newer email. Older copies stay in the file\'s version history.' : ''))
           + (state.chooserOpen ? chooserHtml('File a copy to another project')
             : '<button type="button" id="other-btn" class="link-btn">File a copy to another project</button>');
         break;
