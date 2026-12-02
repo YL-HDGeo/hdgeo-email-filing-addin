@@ -258,7 +258,7 @@
           if (token !== state.token) return;
           if (!thread) { lookForClue(email, token); return; }
           addStub(thread.HDNumber);
-          if (isNewer(email, thread) && autoOn()) fileNow(thread.HDNumber, true, true);
+          if (autoOn() && !sameMessage(email, thread)) fileNow(thread.HDNumber, true, isNewer(email, thread));
           else if (isNewer(email, thread)) { state.selectedHd = thread.HDNumber; setCard({ kind: 'suggest', hd: thread.HDNumber, job: '', why: 'This thread is saved there. This email is newer: update the saved copy?' }); }
           else setCard({ kind: 'already', hd: thread.HDNumber, where: folderOf(thread.FilePath), by: thread.FiledBy, at: thread.LastReceived, sameMessage: sameMessage(email, thread) });
         });
@@ -293,18 +293,133 @@
 
   // Asks the filing flow whether this thread is saved (no file is sent). cb(thread row or null).
   function checkThread(email, cb) {
-    fetch(fileUrl(), {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ checkOnly: true, conversationId: email.conversationId }),
-    })
-      .then(r => (r.ok ? r.json() : null))
-      .then(res => {
-        const rows = (res && (res.threads || [])) || [];
-        cb(rows.length ? rows[0] : null);
+    threadKeyOfOpenEmail(key => {
+      email.threadKey = key;
+      fetch(fileUrl(), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ checkOnly: true, conversationId: email.conversationId, threadKey: key }),
       })
-      .catch(() => cb(null));
+        .then(r => (r.ok ? r.json() : null))
+        .then(res => {
+          const rows = (res && (res.threads || [])) || [];
+          cb(rows.length ? rows[0] : null);
+        })
+        .catch(() => cb(null));
+    });
   }
+
+  // ---------- One copy per thread, across everyone's mailboxes ----------
+  //
+  // Outlook's conversationId can differ between two people's mailboxes, so the register
+  // also keeps a thread key every mailbox agrees on: the internet Message-ID of the
+  // thread's first email (first entry in References, else In-Reply-To, else this
+  // email's own Message-ID).
+  //
+  // The saved .eml is replaced by the newest email, so attachments of earlier emails are
+  // carried across into it. Opening an older email of a saved thread adds any of its
+  // attachments the saved copy doesn't have yet.
+
+  const norm = raw => String(raw || '').replace(/\r?\n/g, '\r\n');
+  function splitHead(raw) {
+    const i = raw.indexOf('\r\n\r\n');
+    return i < 0 ? { head: raw, body: '' } : { head: raw.slice(0, i), body: raw.slice(i + 4) };
+  }
+  function headersOf(head) {
+    const out = {};
+    head.replace(/\r\n[ \t]+/g, ' ').split('\r\n').forEach(l => {
+      const i = l.indexOf(':');
+      if (i > 0) { const k = l.slice(0, i).trim().toLowerCase(); if (!(k in out)) out[k] = l.slice(i + 1).trim(); }
+    });
+    return out;
+  }
+  function paramOf(v, name) {
+    const m = String(v || '').match(new RegExp(`(?:^|;)\\s*${name}(\\*)?\\s*=\\s*(?:"([^"]*)"|([^;\\s]*))`, 'i'));
+    if (!m) return '';
+    let val = m[2] != null ? m[2] : m[3];
+    if (m[1]) { try { val = decodeURIComponent(val.replace(/^[^']*'[^']*'/, '')); } catch (e) { /* keep */ } }
+    return val.replace(/=\?utf-8\?b\?([^?]*)\?=/gi, (x, b) => { try { return decodeURIComponent(escape(atob(b))); } catch (e) { return x; } });
+  }
+  const reEsc = t => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+  // Attachment parts of a message (raw text of each part, its name and size).
+  function attachmentParts(raw, out) {
+    out = out || [];
+    const { head, body } = splitHead(raw);
+    const h = headersOf(head);
+    const ct = h['content-type'] || 'text/plain';
+    if (/^multipart\//i.test(ct)) {
+      const b = paramOf(ct, 'boundary');
+      if (!b) return out;
+      const pieces = ('\r\n' + body).split(new RegExp(`\\r\\n--${reEsc(b)}`));
+      pieces.slice(1).forEach(piece => {
+        if (/^--/.test(piece)) return;   // closing delimiter
+        attachmentParts(piece.replace(/^[ \t]*\r\n/, ''), out);
+      });
+      return out;
+    }
+    const disp = h['content-disposition'] || '';
+    let name = paramOf(disp, 'filename') || paramOf(ct, 'name');
+    const isMail = /^message\/rfc822/i.test(ct);
+    const attached = /^attachment/i.test(disp)
+      || (isMail && !/^inline/i.test(disp))
+      || (!disp && name && !h['content-id'] && !/^text\/(plain|html)/i.test(ct));
+    if (!attached || !head) return out;
+    if (!name) name = isMail ? 'Attached email.eml' : 'attachment';
+    const b64 = /base64/i.test(h['content-transfer-encoding'] || '');
+    const size = b64 ? Math.floor(body.replace(/[^A-Za-z0-9+/]/g, '').length * 3 / 4) : body.length;
+    out.push({ raw: raw.replace(/\r\n$/, ''), name, size });
+    return out;
+  }
+  const partKey = p => `${p.name.toLowerCase()}|${Math.round(p.size / 2048)}`;
+
+  // Adds the attachments of `fromRaw` that `baseRaw` doesn't have. Returns { raw, added: [names] }.
+  const MAX_MERGED = 70 * 1024 * 1024;
+  function mergeAttachments(baseRaw, fromRaw) {
+    const base = norm(baseRaw);
+    const have = new Set(attachmentParts(base).map(partKey));
+    let total = base.length;
+    const add = attachmentParts(norm(fromRaw)).filter(p => {
+      const k = partKey(p);
+      if (have.has(k) || total + p.raw.length > MAX_MERGED) return false;
+      have.add(k); total += p.raw.length;
+      return true;
+    });
+    if (!add.length) return { raw: base, added: [] };
+    const { head, body } = splitHead(base);
+    const ct = headersOf(head)['content-type'] || '';
+    const b = paramOf(ct, 'boundary');
+    if (/^multipart\/mixed/i.test(ct) && b) {
+      const end = body.lastIndexOf(`\r\n--${b}--`);
+      if (end >= 0) {
+        return { raw: `${head}\r\n\r\n${body.slice(0, end)}${add.map(p => `\r\n--${b}\r\n${p.raw}`).join('')}${body.slice(end)}`, added: add.map(p => p.name) };
+      }
+    }
+    // Not multipart/mixed: wrap the message body as the first part of a new mixed message.
+    const nb = 'hdgeo-mix-' + Math.random().toString(36).slice(2);
+    const fields = head.split(/\r\n(?![ \t])/);
+    const contentFields = fields.filter(f => /^content-/i.test(f));
+    const other = fields.filter(f => !/^content-/i.test(f));
+    const raw = `${other.join('\r\n')}\r\nContent-Type: multipart/mixed; boundary="${nb}"\r\n\r\n`
+      + `--${nb}\r\n${contentFields.length ? contentFields.join('\r\n') : 'Content-Type: text/plain'}\r\n\r\n${body}`
+      + add.map(p => `\r\n--${nb}\r\n${p.raw}`).join('') + `\r\n--${nb}--\r\n`;
+    return { raw, added: add.map(p => p.name) };
+  }
+
+  function threadKeyFromHeaders(h) {
+    const ids = s => String(s || '').match(/<[^<>\s]+>/g) || [];
+    const key = ids(h['references'])[0] || ids(h['in-reply-to'])[0] || ids(h['message-id'])[0] || '';
+    return key.toLowerCase().slice(0, 250);
+  }
+  const threadKeyOfRaw = raw => threadKeyFromHeaders(headersOf(splitHead(norm(raw.slice(0, 200000))).head));
+  function threadKeyOfOpenEmail(cb) {
+    if (state.mode !== 'outlook') { cb(''); return; }
+    const item = Office.context.mailbox.item;
+    if (!item || !item.getAllInternetHeadersAsync) { cb(''); return; }
+    item.getAllInternetHeadersAsync(r => cb(r.status === Office.AsyncResultStatus.Succeeded
+      ? threadKeyFromHeaders(headersOf(norm(r.value))) : ''));
+  }
+  window.HDGeoMime = { attachmentParts, mergeAttachments, threadKeyOfRaw };
   const sameMessage = (email, t) => !!(email.internetMessageId && t.LastMessageId && email.internetMessageId === t.LastMessageId);
   // Newer = a different email, received more than a minute after the saved one.
   const isNewer = (email, t) => !sameMessage(email, t)
@@ -474,10 +589,10 @@
       info = info || {};
       if (info.status === 'already') {
         // This email (or a newer one in the thread) is already saved: nothing new was saved.
-        setCard({ kind: 'already', hd, where, by: info.FiledBy, at: info.LastReceived, sameMessage: !!info.sameMessage });
+        setCard({ kind: 'already', hd, where, by: info.FiledBy, at: info.LastReceived, sameMessage: !!info.sameMessage, added: info.added || [] });
         return;
       }
-      const rec = { hd, where, name, at: new Date().toISOString(), updated: info.status === 'updated' };
+      const rec = { hd, where, name, at: new Date().toISOString(), updated: info.status === 'updated', carried: (info.carried || []).length };
       writeFiledMarker(rec);
       state.filedLog.push({
         messageId: email.messageId, conversationId: email.conversationId, hdNumber: hd,
@@ -506,27 +621,55 @@
         cb('Could not read the email from Outlook. ' + ((res.error && res.error.message) || ''));
         return;
       }
-      fetch(fileUrl(), {
+      let raw = '';
+      try { raw = atob(res.value); } catch (e) { raw = ''; }
+      const threadKey = raw ? threadKeyOfRaw(raw) : '';
+      const base = {
+        hdNumber: hd,
+        subject: email.subject,
+        receivedDateTime: email.date,
+        from: email.from,
+        conversationId: email.conversationId,
+        threadKey,
+        internetMessageId: email.internetMessageId || '',
+        filedBy: (Office.context.mailbox.userProfile || {}).emailAddress || '',
+      };
+      const post = body => fetch(fileUrl(), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          hdNumber: hd,
-          subject: email.subject,
-          receivedDateTime: email.date,
-          from: email.from,
-          conversationId: email.conversationId,
-          internetMessageId: email.internetMessageId || '',
-          filedBy: (Office.context.mailbox.userProfile || {}).emailAddress || '',
-          emlBase64: res.value,
-        }),
-      })
-        .then(r => r.text().then(text => ({ ok: r.ok, status: r.status, text })))
-        .then(({ ok, status, text }) => {
-          if (!ok) { cb(text || `Not filed (error ${status}).`); return; }
-          let info = {};
-          try { info = JSON.parse(text); } catch (e) { /* plain text */ }
-          const where = folderOf(info.Path || info.FilePath || '');
-          cb(null, where, info.Name || '', info);
+        body: JSON.stringify(body),
+      }).then(r => r.text().then(text => ({ ok: r.ok, status: r.status, text })));
+      const reply = ({ ok, status, text }, extra) => {
+        if (!ok) { cb(text || `Not filed (error ${status}).`); return; }
+        let info = {};
+        try { info = JSON.parse(text); } catch (e) { /* plain text */ }
+        Object.assign(info, extra || {});
+        cb(null, folderOf(info.Path || info.FilePath || ''), info.Name || '', info);
+      };
+
+      // 1. Is this thread saved to this project already? If so, get the saved copy.
+      post({ ...base, mode: 'oldfile' })
+        .then(r => {
+          let saved = null;
+          try { saved = r.ok ? JSON.parse(r.text) : null; } catch (e) { saved = null; }
+          const row = saved && saved.threads && saved.threads[0];
+          const old = saved && saved.content ? (() => { try { return atob(saved.content); } catch (e) { return ''; } })() : '';
+          if (!row || !raw) return post({ ...base, emlBase64: res.value }).then(x => reply(x));
+          if (sameMessage(email, row)) {
+            return reply({ ok: true, text: JSON.stringify({ ...row, status: 'already', sameMessage: true }) });
+          }
+          if (isNewer(email, row)) {
+            // 2a. Newer email: it replaces the saved copy, keeping earlier attachments.
+            const merged = old ? mergeAttachments(raw, old) : { raw, added: [] };
+            return post({ ...base, emlBase64: merged.added.length ? btoa(merged.raw) : res.value })
+              .then(x => reply(x, { carried: merged.added }));
+          }
+          // 2b. Older email: the saved copy stays; add any attachments it doesn't have yet.
+          const merged = old ? mergeAttachments(old, raw) : { added: [] };
+          const already = { ok: true, text: JSON.stringify({ ...row, status: 'already', sameMessage: false }) };
+          if (!merged.added.length) return reply(already);
+          return post({ ...base, mode: 'putfile', emlBase64: btoa(merged.raw) })
+            .then(x => reply(x.ok ? already : x, { added: merged.added }));
         })
         .catch(() => cb('Could not reach the filing flow. Check your connection and the link in Settings.'));
     });
@@ -661,6 +804,7 @@
             receivedDateTime: new Date().toISOString(),
             from: o.from,
             conversationId: o.conversationId,
+            threadKey: '',
             internetMessageId: o.messageId,
             filedBy: o.from,
             emlBase64: o.eml,
@@ -978,14 +1122,16 @@
         html = statusHtml('ok', '✓', `Already saved to ${hdLabel(c.hd)}`,
           `${c.sameMessage ? 'This email' : 'This thread (with a newer email)'} is already saved`
           + `${c.by ? ' by ' + esc(String(c.by).replace(/@.*$/, '')) : ''}${c.at ? ' on ' + nzDate(c.at) : ''}`
-          + ` · ${esc(c.where || 'Emails')}. Nothing new was saved.`)
+          + ` · ${esc(c.where || 'Emails')}. `
+          + (c.added && c.added.length ? `Added ${c.added.length} attachment${c.added.length === 1 ? '' : 's'} from this email to the saved copy: ${esc(c.added.join(', '))}.` : 'Nothing new was saved.'))
           + (state.chooserOpen ? chooserHtml('File a copy to another project')
             : '<button type="button" id="other-btn" class="link-btn">File a copy to another project</button>');
         break;
       case 'filed':
         html = statusHtml('ok', '✓', `${c.updated ? 'Thread updated in' : c.earlier ? 'Filed' : 'Saved'} to ${hdLabel(c.hd)}`.replace('updated in to', 'updated in'),
           `${esc(c.where || 'Emails')}${c.name ? ' · ' + esc(c.name) : ''}${c.earlier && c.at ? ' · ' + nzDate(c.at) : ''}`
-          + (c.updated ? '<br>Replaced the older copy with this newer email. Older copies stay in the file\'s version history.' : ''))
+          + (c.updated ? '<br>Replaced the older copy with this newer email. Older copies stay in the file\'s version history.' : '')
+          + (c.carried ? `<br>Kept ${c.carried} attachment${c.carried === 1 ? '' : 's'} from earlier emails in this thread.` : ''))
           + (state.chooserOpen ? chooserHtml('File a copy to another project')
             : '<button type="button" id="other-btn" class="link-btn">File a copy to another project</button>');
         break;
