@@ -211,6 +211,8 @@ input:focus { outline: 2px solid var(--purple); outline-offset: 0; border-color:
 .folder-chip.sub { font-size: 11px; padding: 3px 8px; }
 .folder-subs { flex-basis: 100%; display: flex; flex-wrap: wrap; gap: 4px; padding: 4px 0 4px 14px; border-left: 2px solid var(--tint); }
 .att-status a { color: var(--purple); font-weight: 600; }
+.proj-name { font-weight: 600; }
+.status-head .proj-name { display: block; font-size: 13px; color: var(--ink); }
 .crumbs { display: flex; flex-wrap: wrap; align-items: center; gap: 2px; margin: 4px 0 8px; font-size: 12px; }
 .crumb { border: 0; background: none; color: var(--purple); font: inherit; font-weight: 600; cursor: pointer; padding: 2px 4px; border-radius: 4px; }
 .crumb:hover { background: var(--tint); }

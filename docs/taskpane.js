@@ -465,8 +465,41 @@
 
   // ---------- The file card ----------
 
+  // ---------- Project names ----------
+  // Looked up once per HD number from the project site's title (via the search flow),
+  // e.g. HD4156 -> "Sandbox Testing for HD Geo". Dash jobs use the main project's name.
+  state.names = {};
+  const baseHd = hd => String(hd || '').toUpperCase().replace(/-\d+$/, '');
+  function projectName(hd) {
+    const p = projectByHd(hd);
+    if (p && p.jobName) return p.jobName;
+    return state.names[baseHd(hd)] || '';
+  }
+  function hdLabel(hd) {
+    const n = projectName(hd);
+    return `${esc(hd)}${n ? ` <span class="proj-name">– ${esc(n)}</span>` : ''}`;
+  }
+  function lookupName(hd, done) {
+    const b = baseHd(hd);
+    if (!b || state.mode !== 'outlook' || !hasSearchLink() || state.names[b] !== undefined) { if (done) done(); return; }
+    state.names[b] = '';   // in progress / not found
+    const num = b.replace(/^HD/, '');
+    searchExact(`SiteTitle:HD${num}*`, '&collapsespecification=%27SPSiteURL:1%27')
+      .then(rows => {
+        const hit = rows.find(r => new RegExp(`^\\s*HD\\s?${num}(?!\\d)`, 'i').test(r.SiteTitle || ''));
+        if (hit) {
+          state.names[b] = jobFromSiteTitle(hit.SiteTitle);
+          renderCard();
+          if (state.att) renderAttachments();
+        }
+      })
+      .catch(() => {})
+      .finally(() => { if (done) done(); });
+  }
+
   function setCard(card) {
     state.card = card;
+    if (card.hd) lookupName(card.hd);
     renderCard();
     // Attachments can be saved once the email's project is known.
     if ((card.kind === 'filed' || card.kind === 'already') && card.hd) showAttachments(card.hd);
@@ -558,9 +591,10 @@
         <span class="att-size">${big ? 'too large, save from SharePoint' : fmtSize(f.size)}</span></label>`;
     }).join('');
     const here = a.crumbs[a.crumbs.length - 1];
+    const crumbName = (c, i) => esc(i === 0 && projectName(a.hd) ? `${c.Name} ${projectName(a.hd)}` : c.Name);
     const crumbs = a.crumbs.map((c, i) => (i < a.crumbs.length - 1
-      ? `<button type="button" class="crumb" data-i="${i}" ${a.busy ? 'disabled' : ''}>${esc(c.Name)}</button><span class="crumb-sep">›</span>`
-      : `<span class="crumb current">📂 ${esc(c.Name)}</span>`)).join('');
+      ? `<button type="button" class="crumb" data-i="${i}" ${a.busy ? 'disabled' : ''}>${crumbName(c, i)}</button><span class="crumb-sep">›</span>`
+      : `<span class="crumb current">📂 ${crumbName(c, i)}</span>`)).join('');
     const list = a.cache[here.path];
     let folders;
     if (list === undefined) folders = '<p class="empty"><span class="spinner dark"></span> Loading folders…</p>';
@@ -703,19 +737,19 @@
           'No HD number in the subject. Checking this thread and contact in filed emails.');
         break;
       case 'suggest':
-        html = `<div class="suggest">${statusHtml('warn', '?', `File to ${esc(c.hd)}?`,
+        html = `<div class="suggest">${statusHtml('warn', '?', `File to ${hdLabel(c.hd)}?`,
           `${c.job ? `<strong>${esc(c.job)}</strong><br>` : ''}${esc(c.why || '')}`)}
-          <button type="button" id="yes-btn" class="btn-primary" ${hasFileLink() ? '' : 'disabled'}>Yes, file to ${esc(c.hd)}</button>
+          <button type="button" id="yes-btn" class="btn-primary" ${hasFileLink() ? '' : 'disabled'}>Yes, file to ${hdLabel(c.hd)}</button>
           <button type="button" id="no-btn" class="btn-secondary">No, choose another project</button>
           ${hasFileLink() ? '' : '<p class="help">Add the filing flow link in Settings (⚙ at the top) first.</p>'}</div>`;
         break;
       case 'filing':
-        html = statusHtml('', '<span class="spinner"></span>', `${c.threadUpdate ? 'Updating thread in' : 'Filing to'} ${esc(c.hd)}…`,
+        html = statusHtml('', '<span class="spinner"></span>', `${c.threadUpdate ? 'Updating thread in' : 'Filing to'} ${hdLabel(c.hd)}…`,
           c.threadUpdate ? 'This thread is saved there and this email is newer. Replacing the saved copy.'
             : c.automatic ? 'HD number found in the subject. Saving the email and attachments.' : 'Saving the email and attachments.');
         break;
       case 'already':
-        html = statusHtml('ok', '✓', `Already saved to ${esc(c.hd)}`,
+        html = statusHtml('ok', '✓', `Already saved to ${hdLabel(c.hd)}`,
           `${c.sameMessage ? 'This email' : 'This thread (with a newer email)'} is already saved`
           + `${c.by ? ' by ' + esc(String(c.by).replace(/@.*$/, '')) : ''}${c.at ? ' on ' + nzDate(c.at) : ''}`
           + ` · ${esc(c.where || 'Emails')}. Nothing new was saved.`)
@@ -723,14 +757,14 @@
             : '<button type="button" id="other-btn" class="link-btn">File a copy to another project</button>');
         break;
       case 'filed':
-        html = statusHtml('ok', '✓', `${c.updated ? 'Thread updated in' : c.earlier ? 'Filed' : 'Saved'} to ${esc(c.hd)}`.replace('updated in to', 'updated in'),
+        html = statusHtml('ok', '✓', `${c.updated ? 'Thread updated in' : c.earlier ? 'Filed' : 'Saved'} to ${hdLabel(c.hd)}`.replace('updated in to', 'updated in'),
           `${esc(c.where || 'Emails')}${c.name ? ' · ' + esc(c.name) : ''}${c.earlier && c.at ? ' · ' + nzDate(c.at) : ''}`
           + (c.updated ? '<br>Replaced the older copy with this newer email. Older copies stay in the file\'s version history.' : ''))
           + (state.chooserOpen ? chooserHtml('File a copy to another project')
             : '<button type="button" id="other-btn" class="link-btn">File a copy to another project</button>');
         break;
       case 'error':
-        html = statusHtml('err', '!', `Not filed to ${esc(c.hd)}`, esc(c.message))
+        html = statusHtml('err', '!', `Not filed to ${hdLabel(c.hd)}`, esc(c.message))
           + `<button type="button" id="retry-btn" class="btn-primary">Try again</button>`
           + chooserHtml('Or file to another project');
         break;
@@ -776,7 +810,9 @@
     if (state.mode === 'outlook') {
       const hds = M.extractHdNumbers(q.replace(/^(\d)/, 'HD$1'));
       if (hds.length) {
-        options = hds.map(hd => optionHtml(stubProject(hd), 'Typed HD number'));
+        options = hds.map(hd => optionHtml(stubProject(hd, projectName(hd)), projectName(hd) ? '' : 'Typed HD number'));
+        // Look the name up so the person can check it's the right job before filing.
+        hds.forEach(hd => { if (state.names[baseHd(hd)] === undefined) lookupName(hd, () => { const pi = $('pick-input'); if (pi && pi.value.trim().toLowerCase() === q) renderPickResults(); }); });
       } else if (q.length >= 3 && hasSearchLink()) {
         // Not an HD number: search project sites by job name, address or client.
         out.innerHTML = '<p class="empty">Searching projects…</p>';
