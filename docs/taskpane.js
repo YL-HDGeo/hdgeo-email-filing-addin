@@ -154,7 +154,8 @@
   }
 
   if (window.Office && Office.onReady) {
-    Office.onReady(info => start(info.host === Office.HostType.Outlook));
+    // Start on the next tick: onReady can fire immediately, before the rest of this file has run.
+    Office.onReady(info => setTimeout(() => start(info.host === Office.HostType.Outlook), 0));
   } else {
     document.addEventListener('DOMContentLoaded', () => start(false));
   }
@@ -496,11 +497,22 @@
     const files = emailAttachments();
     if (!files.length || !hasFileLink()) { hideAttachments(); return; }
     if (state.att && state.att.hd === hd && state.att.email === state.email) { renderAttachments(); return; }
-    state.att = { hd, email: state.email, files, ticked: {}, top: null, subs: {}, open: null, target: null, status: '', busy: false };
+    // crumbs: the folders opened so far (first = project top level). Files save into the last one.
+    state.att = { hd, email: state.email, files, ticked: {}, crumbs: [{ Name: hd, path: '' }], cache: {}, target: null, status: '', busy: false };
+    openFolder('');
+  }
+
+  // Opens a folder: lists its subfolders (cached) and makes it the save target.
+  function openFolder(path) {
+    const a = state.att;
+    if (!a) return;
+    a.target = path || null;
+    a.status = '';
     renderAttachments();
-    loadFolders('', folders => {
-      if (!state.att || state.att.hd !== hd) return;
-      state.att.top = folders;
+    if (a.cache[path] !== undefined) return;
+    loadFolders(path, folders => {
+      if (state.att !== a) return;
+      a.cache[path] = folders;
       renderAttachments();
     });
   }
@@ -542,21 +554,21 @@
         <span class="att-name">${esc(f.name)}</span>
         <span class="att-size">${big ? 'too large, save from SharePoint' : fmtSize(f.size)}</span></label>`;
     }).join('');
-    const chip = (f, sub) => `<button type="button" class="folder-chip${sub ? ' sub' : ''}${a.target === f.path ? ' selected' : ''}" data-path="${esc(f.path)}" data-sub="${sub ? 1 : 0}" ${a.busy ? 'disabled' : ''}>${esc(f.Name)}</button>`;
+    const here = a.crumbs[a.crumbs.length - 1];
+    const crumbs = a.crumbs.map((c, i) => (i < a.crumbs.length - 1
+      ? `<button type="button" class="crumb" data-i="${i}" ${a.busy ? 'disabled' : ''}>${esc(c.Name)}</button><span class="crumb-sep">›</span>`
+      : `<span class="crumb current">📂 ${esc(c.Name)}</span>`)).join('');
+    const list = a.cache[here.path];
     let folders;
-    if (a.top === null) folders = '<p class="empty"><span class="spinner dark"></span> Loading project folders…</p>';
-    else if (!a.top || !a.top.length) folders = '<p class="empty">Could not load the project folders.</p>';
-    else {
-      folders = a.top.map(f => chip(f, false)
-        + (a.open === f.path
-          ? `<div class="folder-subs">${a.subs[f.path] === undefined ? '<span class="empty">Loading…</span>'
-            : (a.subs[f.path] || []).map(s => chip(s, true)).join('') || '<span class="empty">No subfolders</span>'}</div>`
-          : '')).join('');
-    }
+    if (list === undefined) folders = '<p class="empty"><span class="spinner dark"></span> Loading folders…</p>';
+    else if (list === null) folders = '<p class="empty">Could not load the folders.</p>';
+    else if (!list.length) folders = '<p class="empty">No subfolders. Files will be saved in this folder.</p>';
+    else folders = list.map(f => `<button type="button" class="folder-chip" data-path="${esc(f.path)}" data-name="${esc(f.Name)}" ${a.busy ? 'disabled' : ''}>📁 ${esc(f.Name)}</button>`).join('');
     const n = Object.values(a.ticked).filter(Boolean).length;
     box.innerHTML = `<p class="card-title">Save attachments</p>
       <div class="att-list">${files}</div>
-      <p class="label">Save to a project folder</p>
+      <p class="label">Save to a project folder: open folders until you're in the right one</p>
+      <div class="crumbs">${crumbs}</div>
       <div class="folder-list">${folders}</div>
       <button type="button" id="att-save" class="btn-primary" ${!n || !a.target || a.busy ? 'disabled' : ''}>
         ${a.busy ? 'Saving…' : n && a.target ? `Save ${n} file${n === 1 ? '' : 's'} to ${esc(shortPath(a.target))}` : 'Tick files and pick a folder'}</button>
@@ -566,13 +578,12 @@
       a.ticked[cb.dataset.i] = cb.checked; a.status = ''; renderAttachments();
     }));
     box.querySelectorAll('.folder-chip').forEach(btn => btn.addEventListener('click', () => {
-      const p = btn.dataset.path;
-      a.target = p; a.status = '';
-      if (btn.dataset.sub === '0') {
-        a.open = p;
-        if (a.subs[p] === undefined) loadFolders(p, subs => { if (state.att === a) { a.subs[p] = subs || []; renderAttachments(); } });
-      }
-      renderAttachments();
+      a.crumbs.push({ Name: btn.dataset.name, path: btn.dataset.path });
+      openFolder(btn.dataset.path);
+    }));
+    box.querySelectorAll('.crumb[data-i]').forEach(btn => btn.addEventListener('click', () => {
+      a.crumbs = a.crumbs.slice(0, Number(btn.dataset.i) + 1);
+      openFolder(a.crumbs[a.crumbs.length - 1].path);
     }));
     const save = $('att-save');
     if (save) save.addEventListener('click', saveAttachments);
