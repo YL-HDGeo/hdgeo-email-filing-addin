@@ -1058,8 +1058,11 @@
     const closed = /completed|cancelled|closed/i.test(project.status || '')
       ? ` · <span class="closed">${esc(project.status)}</span>` : '';
     const sel = project.hdNumber === state.selectedHd ? ' selected' : '';
-    const name = project.jobName ? `${project.hdNumber} – ${project.jobName}` : project.hdNumber;
-    const sub = [project.client, why].filter(Boolean).join(' · ');
+    const jobName = project.jobName || projectName(project.hdNumber);
+    // No name yet (typed HD number): look it up once; the card re-renders when it arrives.
+    if (!jobName) lookupName(project.hdNumber);
+    const name = jobName ? `${project.hdNumber} – ${jobName}` : project.hdNumber;
+    const sub = [project.client, why === 'Typed HD number' && jobName ? '' : why].filter(Boolean).join(' · ');
     return `<button type="button" class="option${sel}" data-hd="${esc(project.hdNumber)}">
       <span class="name">${esc(name)}</span>
       <span class="why">${esc(sub)}${closed}</span>
@@ -1164,8 +1167,19 @@
     if (state.compose && state.fromSend && !['filing', 'sent'].includes(c.kind)) {
       html = '<p class="hold">Your email is on hold. Pick the project: the HD number is added, the email is filed and then sent. To send without filing, click Send again and choose Send Anyway.</p>' + html;
     }
+    // Keep what the person typed in "Another project" when the card redraws
+    // (e.g. a project name arriving from the lookup).
+    const oldPick = $('pick-input');
+    const typed = oldPick ? oldPick.value : '';
+    const hadFocus = oldPick && document.activeElement === oldPick;
     box.innerHTML = html;
     wireCard();
+    const newPick = $('pick-input');
+    if (newPick && typed) {
+      newPick.value = typed;
+      if (hadFocus) newPick.focus();
+      renderPickResults();
+    }
   }
 
   function wireCard() {
@@ -1196,9 +1210,8 @@
     if (state.mode === 'outlook') {
       const hds = M.extractHdNumbers(q.replace(/^(\d)/, 'HD$1'));
       if (hds.length) {
+        // optionHtml looks the name up; the card redraw keeps the typed text and refreshes this list.
         options = hds.map(hd => optionHtml(stubProject(hd, projectName(hd)), projectName(hd) ? '' : 'Typed HD number'));
-        // Look the name up so the person can check it's the right job before filing.
-        hds.forEach(hd => { if (state.names[baseHd(hd)] === undefined) lookupName(hd, () => { const pi = $('pick-input'); if (pi && pi.value.trim().toLowerCase() === q) renderPickResults(); }); });
       } else if (q.length >= 3 && hasSearchLink()) {
         // Not an HD number: search project sites by job name, address or client.
         out.innerHTML = '<p class="empty">Searching projects…</p>';
@@ -1232,6 +1245,8 @@
       const name = (btn.querySelector('.name').textContent.split(' – ')[1] || '').trim();
       addStub(btn.dataset.hd, name);
       state.selectedHd = btn.dataset.hd;
+      const pi = $('pick-input');
+      if (pi) pi.value = '';   // picked: the search is done
       renderCard();
     }));
   }
