@@ -225,3 +225,14 @@ input:focus { outline: 2px solid var(--purple); outline-offset: 0; border-color:
 .results-list .subject { font-weight: 700; display: block; }
 .results-list .meta { color: var(--muted); font-size: 12px; display: block; }
 .results-list .snippet { font-size: 13px; display: block; margin-top: 2px; }
+
+/* Writing an email: shown when the panel was opened from the "File this?" prompt on Send */
+.hold {
+  margin: 0 0 10px;
+  padding: 8px 10px;
+  border-left: 3px solid #f39200;
+  background: #fff6ea;
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--ink);
+}

@@ -23,11 +23,11 @@ Run a local web server on `docs` and open `taskpane.html` in a browser. Choose s
 - [x] Emails without an HD number (27/11/2026): the panel checks filed emails for the same thread or the same client contact (recent emails count most). One clear project → "File to HDxxxx?" Yes/No; otherwise likely projects are listed, or you type the HD number or search sites by job name, address or client. Uses the search flow's exact-search input (`kql`, `params`).
 - [x] Search results open in SharePoint's file viewer instead of downloading the .eml/.msg
 - [ ] HDGeoAutomations on the 382 private HD teams (Andrew, at rollout)
-- [ ] Real project list in the panel (names, clients) instead of HD numbers only
+- [x] Project names next to HD numbers (03/12/2026), looked up from the project site title through the search flow
 - [ ] **Andrew (later, for rollout):** Entra app registration, if we move from the flow link to signed-in Microsoft Graph calls
-- [ ] "Project Email Register" list for thread matching and search
+- [x] "Project Email Register" list (ProjectManagement site): one saved copy per thread; a newer email replaces it
 - [ ] Client contact emails from Scoro for sender matching
-- [ ] "File this?" prompt on send
+- [x] "File this?" prompt on send (03/12/2026, manifest 0.3.0.0, Smart Alerts `OnMessageSend`, Prompt user). Asks only when an email goes outside HD Geo, has no HD number in the subject and its thread isn't saved yet. **File to a project** opens the panel in the email being written: pick the project, and it adds the HD number to the subject, files a copy (.eml built from the draft) and sends. Settings has a tick box to turn the prompt off. Needs the add-in removed and added again (new permissions).
 - [x] Copilot test (25/11/2026): Copilot reads .eml, .msg and PDF filed to SharePoint, so no PDF copy is needed (see `copilot-test/TEST-STEPS.md`)
 - [x] Hosted on GitHub Pages (`https://yl-hdgeo.github.io/hdgeo-email-filing-addin/`)
 - [ ] Test in Yiling's Outlook, pilot, deploy

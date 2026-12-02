@@ -15,6 +15,9 @@
 //  - Several HD numbers: the person picks.
 //  - Search results open in SharePoint's file viewer, not as a download.
 //  - A filed email is marked on the email itself, so opening it again doesn't re-file.
+//  - Writing an email (compose): the same panel picks the project, adds the HD number to
+//    the subject, files the email and sends it. Outlook opens it from the "File this?"
+//    prompt on Send (launchevent.js) or from the HD Geo Filing button.
 
 (function () {
   const data = window.SampleData;
@@ -56,7 +59,7 @@
 
   // ---------- Settings ----------
 
-  const KEYS = { file: 'fileFlowUrl', search: 'searchFlowUrl', auto: 'autoFile' };
+  const KEYS = { file: 'fileFlowUrl', search: 'searchFlowUrl', auto: 'autoFile', ask: 'askOnSend' };
   function getSetting(key) {
     try {
       if (state.mode === 'outlook') return Office.context.roamingSettings.get(key);
@@ -78,6 +81,7 @@
   const fileUrl = () => getSetting(KEYS.file) || '';
   const searchUrl = () => getSetting(KEYS.search) || '';
   const autoOn = () => getSetting(KEYS.auto) !== '0';
+  const askOn = () => getSetting(KEYS.ask) !== '0';
   const looksLikeFlowUrl = u => /^https:\/\/[^/]+\.(powerplatform\.com|logic\.azure\.com)(:\d+)?\//i.test(u);
 
   function openSettings(open) {
@@ -87,6 +91,7 @@
       $('flow-url').value = fileUrl();
       $('search-url').value = searchUrl();
       $('auto-file').checked = autoOn();
+      $('ask-send').checked = askOn();
       $('settings-help').textContent = 'Saved in your own Outlook settings only. Treat these links like passwords: anyone who has them can file or search project emails.';
     }
   }
@@ -100,9 +105,9 @@
         $('settings-help').textContent = 'One of those doesn\'t look like a Power Automate flow link. Copy the HTTP URL from the flow\'s trigger.';
         return;
       }
-      saveSettings({ [KEYS.file]: f, [KEYS.search]: s, [KEYS.auto]: $('auto-file').checked ? '1' : '0' }, ok => {
+      saveSettings({ [KEYS.file]: f, [KEYS.search]: s, [KEYS.auto]: $('auto-file').checked ? '1' : '0', [KEYS.ask]: $('ask-send').checked ? '1' : '0' }, ok => {
         $('settings-help').textContent = ok ? 'Saved.' : 'Could not save. Try again.';
-        if (ok) setTimeout(() => { openSettings(false); if (state.email) showEmail(state.email); }, 500);
+        if (ok) setTimeout(() => { openSettings(false); if (state.compose && state.mode === 'outlook') loadComposeEmail(); else if (state.email) showEmail(state.email); }, 500);
       });
     });
   }
@@ -118,9 +123,15 @@
       state.projects = [];
       state.filedLog = [];
       $('ask-input').placeholder = 'e.g. tom waikato bilders retaning wall last month';
-      loadOutlookEmail();
-      // Pinned pane: follow the person from email to email.
-      Office.context.mailbox.addHandlerAsync(Office.EventType.ItemChanged, loadOutlookEmail);
+      const item = Office.context.mailbox.item;
+      state.compose = !!(item && item.subject && typeof item.subject.getAsync === 'function');
+      if (state.compose) {
+        loadComposeEmail();
+      } else {
+        loadOutlookEmail();
+        // Pinned pane: follow the person from email to email.
+        Office.context.mailbox.addHandlerAsync(Office.EventType.ItemChanged, loadOutlookEmail);
+      }
     } else {
       startPreview();
     }
@@ -141,7 +152,10 @@
       </button>`).join('');
     list.querySelectorAll('.mail-item').forEach(btn => btn.addEventListener('click', () => {
       list.querySelectorAll('.mail-item').forEach(b => b.classList.toggle('active', b === btn));
-      showEmail(data.emails[btn.dataset.i]);
+      const e = data.emails[btn.dataset.i];
+      state.compose = !!e.compose;
+      state.fromSend = !!e.compose;
+      showEmail(e);
     }));
     const setPane = open => {
       document.body.classList.toggle('pane-closed', !open);
@@ -182,6 +196,39 @@
     });
   }
 
+  // Writing an email: read subject and recipients (they're only available async in compose).
+  const ok = r => r.status === Office.AsyncResultStatus.Succeeded;
+  const getAsyncP = prop => new Promise(res => (prop && prop.getAsync ? prop.getAsync(r => res(ok(r) ? r.value : null)) : res(null)));
+  function loadComposeEmail() {
+    const item = Office.context.mailbox.item;
+    const addr = a => (a && a.emailAddress) || '';
+    const me = Office.context.mailbox.userProfile || {};
+    Promise.all([getAsyncP(item.subject), getAsyncP(item.to), getAsyncP(item.cc)]).then(([subject, to, cc]) => {
+      showEmail({
+        compose: true,
+        messageId: 'compose',
+        conversationId: item.conversationId || '',
+        itemType: item.itemType,
+        itemClass: 'IPM.Note',
+        subject: subject || '',
+        from: me.emailAddress || '',
+        fromName: me.displayName || '',
+        to: (to || []).map(addr),
+        cc: (cc || []).map(addr),
+        date: new Date().toISOString(),
+        body: '',
+      });
+    });
+    // Opened from the "File this?" prompt on Send?
+    if (item.getInitializationContextAsync) {
+      item.getInitializationContextAsync(r => {
+        if (!ok(r) || !r.value) return;
+        try { state.fromSend = JSON.parse(r.value).from === 'send'; } catch (e) { state.fromSend = false; }
+        renderCard();
+      });
+    }
+  }
+
   function showEmail(email) {
     const token = ++state.token;
     state.email = email;
@@ -194,6 +241,8 @@
     state.selectedHd = state.result.autoSelect;
 
     if (state.result.blocked === 'calendar') { setCard({ kind: 'blocked' }); return; }
+
+    if (email.compose) { showCompose(email, token); return; }
 
     readFiledMarker(record => {
       if (token !== state.token) return;
@@ -219,6 +268,25 @@
         setCard({ kind: 'choose' });
       }
     });
+  }
+
+  // Writing an email: HD number in the subject -> ready to file and send. Otherwise the
+  // saved thread, then a clue from the recipients, then the person picks.
+  function showCompose(email, token) {
+    const hds = M.extractHdNumbers(email.subject);
+    if (hds.length === 1) { state.selectedHd = hds[0]; setCard({ kind: 'ready', hd: hds[0] }); return; }
+    if (hds.length > 1 || !hasFileLink()) { setCard({ kind: 'choose' }); return; }
+    const next = () => (hasSearchLink() ? lookForClue(email, token) : setCard({ kind: 'choose' }));
+    if (state.mode === 'outlook' && email.conversationId) {
+      setCard({ kind: 'looking' });
+      checkThread(email, thread => {
+        if (token !== state.token) return;
+        if (!thread) { next(); return; }
+        addStub(thread.HDNumber);
+        state.selectedHd = thread.HDNumber;
+        setCard({ kind: 'suggest', hd: thread.HDNumber, job: '', why: 'This thread is already saved there.' });
+      });
+    } else next();
   }
 
   // ---------- Saved threads (Project Email Register) ----------
@@ -396,6 +464,7 @@
   // ---------- Filing ----------
 
   function fileNow(hd, automatic, threadUpdate) {
+    if (state.email && state.email.compose) { fileAndSend(hd); return; }
     const token = state.token;
     const email = state.email;
     setCard({ kind: 'filing', hd, automatic, threadUpdate });
@@ -461,6 +530,162 @@
         })
         .catch(() => cb('Could not reach the filing flow. Check your connection and the link in Settings.'));
     });
+  }
+
+  // ---------- Writing an email: file and send ----------
+  //
+  // Adds the HD number to the subject, builds an .eml of the email as it will be sent
+  // (Outlook only hands over a finished file for received emails), sends it to the
+  // filing flow (so the thread is in the register and later replies update the same
+  // file), then sends the email.
+
+  // "RE: Site visit" + HD4156 -> "RE: HD4156 - Site visit"
+  function withHd(subject, hd) {
+    const m = String(subject || '').match(/^\s*((?:(?:re|fw|fwd|aw)\s*:\s*)*)([\s\S]*)$/i);
+    const rest = m[2].trim();
+    return `${m[1]}${hd}${rest ? ' - ' + rest : ''}`;
+  }
+
+  const asyncP = fn => new Promise((res, rej) => fn(r => (ok(r) ? res(r.value)
+    : rej(new Error((r.error && r.error.message) || 'Outlook could not do that.')))));
+  const b64 = s => btoa(unescape(encodeURIComponent(s)));
+  const wrap76 = s => s.replace(/(.{76})/g, '$1\r\n');
+  const ascii = s => /^[\x20-\x7e]*$/.test(s);
+  const hdrText = s => (ascii(s) ? s : `=?UTF-8?B?${b64(s)}?=`);
+  const hdrAddr = a => {
+    const name = String(a.displayName || '').replace(/["\r\n]/g, '');
+    if (!name || name === a.emailAddress) return `<${a.emailAddress}>`;
+    return `${ascii(name) ? `"${name}"` : hdrText(name)} <${a.emailAddress}>`;
+  };
+  const MIME = { pdf: 'application/pdf', png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif',
+    docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+    xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', zip: 'application/zip', txt: 'text/plain' };
+  const mimeOf = n => MIME[(String(n).split('.').pop() || '').toLowerCase()] || 'application/octet-stream';
+  const fileParam = (k, n) => (ascii(n) ? `${k}="${n.replace(/"/g, '')}"` : `${k}*=UTF-8''${encodeURIComponent(n)}`);
+
+  function buildComposeEml(hd) {
+    const item = Office.context.mailbox.item;
+    const out = {};
+    return asyncP(cb => item.subject.getAsync(cb))
+      .then(subject => {
+        out.subject = M.extractHdNumbers(subject).includes(hd) ? subject : withHd(subject, hd);
+        return out.subject === subject ? null : asyncP(cb => item.subject.setAsync(out.subject, cb));
+      })
+      .then(() => Promise.all([getAsyncP(item.to), getAsyncP(item.cc),
+        asyncP(cb => item.body.getAsync(Office.CoercionType.Html, cb)),
+        item.getAttachmentsAsync ? asyncP(cb => item.getAttachmentsAsync(cb)) : Promise.resolve([])]))
+      .then(([to, cc, html, atts]) => {
+        out.to = to || []; out.cc = cc || []; out.html = html || ''; out.atts = atts || [];
+        out.conversationId = item.conversationId || '';
+        // A brand-new email only gets a thread id once it's saved as a draft.
+        if (out.conversationId || !item.saveAsync) return null;
+        return asyncP(cb => item.saveAsync(cb))
+          .then(() => { out.conversationId = Office.context.mailbox.item.conversationId || ''; })
+          .catch(() => {});
+      })
+      .then(() => {
+        const files = [];
+        const big = [];
+        const next = i => {
+          if (i >= out.atts.length) return Promise.resolve();
+          const a = out.atts[i];
+          if (a.attachmentType === 'cloud') return next(i + 1);
+          if ((a.size || 0) > MAX_ATT) { big.push(a.name); return next(i + 1); }
+          return asyncP(cb => item.getAttachmentContentAsync(a.id, cb))
+            .then(v => {
+              if (v.format === 'base64') files.push({ name: a.name, inline: a.isInline, type: mimeOf(a.name), data: v.content, cid: a.contentId || a.name });
+              else if (v.format === 'eml') files.push({ name: /\.eml$/i.test(a.name) ? a.name : a.name + '.eml', type: 'message/rfc822', data: b64(v.content) });
+            })
+            .catch(() => {})
+            .then(() => next(i + 1));
+        };
+        return next(0).then(() => { out.files = files; out.big = big; });
+      })
+      .then(() => {
+        const me = Office.context.mailbox.userProfile || {};
+        const id = `<hdgeo-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}@hdgeo.co.nz>`;
+        const boundary = 'hdgeo-' + Math.random().toString(36).slice(2);
+        const lines = [`From: ${hdrAddr({ displayName: me.displayName, emailAddress: me.emailAddress })}`];
+        if (out.to.length) lines.push(`To: ${out.to.map(hdrAddr).join(', ')}`);
+        if (out.cc.length) lines.push(`Cc: ${out.cc.map(hdrAddr).join(', ')}`);
+        lines.push(
+          `Subject: ${hdrText(out.subject)}`,
+          `Date: ${new Date().toUTCString().replace('GMT', '+0000')}`,
+          `Message-ID: ${id}`,
+          'MIME-Version: 1.0',
+          `Content-Type: multipart/mixed; boundary="${boundary}"`,
+          '',
+          `--${boundary}`,
+          'Content-Type: text/html; charset=UTF-8',
+          'Content-Transfer-Encoding: base64',
+          '',
+          wrap76(b64(out.html)));
+        out.files.forEach(f => {
+          lines.push(`--${boundary}`,
+            `Content-Type: ${f.type}; ${fileParam('name', f.name)}`,
+            `Content-Disposition: ${f.inline ? 'inline' : 'attachment'}; ${fileParam('filename', f.name)}`);
+          if (f.inline && f.cid) lines.push(`Content-ID: <${String(f.cid).replace(/[<>]/g, '')}>`);
+          lines.push('Content-Transfer-Encoding: base64', '', wrap76(f.data));
+        });
+        lines.push(`--${boundary}--`, '');
+        out.messageId = id;
+        out.eml = b64(lines.join('\r\n'));
+        out.from = me.emailAddress || '';
+        if (!out.conversationId) out.conversationId = 'sent-' + id.slice(1, -1);
+        return out;
+      });
+  }
+
+  function fileAndSend(hd) {
+    const token = state.token;
+    setCard({ kind: 'filing', hd, compose: true });
+    if (state.mode === 'preview') {
+      setTimeout(() => {
+        if (token !== state.token) return;
+        state.email = { ...state.email, subject: withHd(state.email.subject, hd) };
+        renderSampleEmail(state.email);
+        setCard({ kind: 'sent', hd, where: 'Emails', preview: true });
+      }, 900);
+      return;
+    }
+    let built;
+    buildComposeEml(hd)
+      .then(o => {
+        built = o;
+        return fetch(fileUrl(), {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            hdNumber: hd,
+            subject: o.subject,
+            receivedDateTime: new Date().toISOString(),
+            from: o.from,
+            conversationId: o.conversationId,
+            internetMessageId: o.messageId,
+            filedBy: o.from,
+            emlBase64: o.eml,
+          }),
+        }).catch(() => { throw new Error('Could not reach the filing flow. Check your connection and the link in Settings.'); });
+      })
+      .then(r => r.text().then(text => ({ good: r.ok, status: r.status, text })))
+      .then(({ good, status, text }) => {
+        if (token !== state.token) return;
+        if (!good) throw new Error(text || `Not filed (error ${status}).`);
+        let info = {};
+        try { info = JSON.parse(text); } catch (e) { /* plain text */ }
+        const where = folderOf(info.Path || info.FilePath || '');
+        const item = Office.context.mailbox.item;
+        const note = built.big.length ? `Too large to file (still sent): ${built.big.join(', ')}.` : '';
+        if (!item.sendAsync) { setCard({ kind: 'sent', hd, where, clickSend: true, note }); return; }
+        setCard({ kind: 'sent', hd, where, sending: true, note });
+        item.sendAsync(res => {
+          if (!ok(res)) setCard({ kind: 'sent', hd, where, clickSend: true, note: (res.error && res.error.message) || '' });
+        });
+      })
+      .catch(err => {
+        if (token !== state.token) return;
+        setCard({ kind: 'error', hd, message: (err && err.message) || 'Not filed.' });
+      });
   }
 
   // ---------- The file card ----------
@@ -720,7 +945,7 @@
       <label class="label" for="pick-input">Another project</label>
       <input id="pick-input" type="search" placeholder="HD number, job name, address or client" autocomplete="off" />
       <div class="choices" id="pick-results"></div>
-      <button id="file-btn" class="btn-primary" type="button" ${!sel || noLink ? 'disabled' : ''}>${sel ? `File to ${esc(sel)}` : 'Choose a project'}</button>
+      <button id="file-btn" class="btn-primary" type="button" ${!sel || noLink ? 'disabled' : ''}>${sel ? `File to ${esc(sel)}${state.compose ? ' and send' : ''}` : 'Choose a project'}</button>
       ${noLink ? '<p class="help">Add the filing flow link in Settings (⚙ at the top) first.</p>' : ''}`;
   }
 
@@ -737,15 +962,16 @@
           'No HD number in the subject. Checking this thread and contact in filed emails.');
         break;
       case 'suggest':
-        html = `<div class="suggest">${statusHtml('warn', '?', `File to ${hdLabel(c.hd)}?`,
-          `${c.job ? `<strong>${esc(c.job)}</strong><br>` : ''}${esc(c.why || '')}`)}
-          <button type="button" id="yes-btn" class="btn-primary" ${hasFileLink() ? '' : 'disabled'}>Yes, file to ${hdLabel(c.hd)}</button>
+        html = `<div class="suggest">${statusHtml('warn', '?', hdLabel(c.hd).replace(/^([^ <]+)/, 'File to $1?'),
+          `${c.job && !projectName(c.hd) ? `<strong>${esc(c.job)}</strong><br>` : ''}${esc(c.why || '')}`)}
+          <button type="button" id="yes-btn" class="btn-primary" ${hasFileLink() ? '' : 'disabled'}>Yes, file to ${esc(c.hd)}${state.compose ? ' and send' : ''}</button>
           <button type="button" id="no-btn" class="btn-secondary">No, choose another project</button>
           ${hasFileLink() ? '' : '<p class="help">Add the filing flow link in Settings (⚙ at the top) first.</p>'}</div>`;
         break;
       case 'filing':
         html = statusHtml('', '<span class="spinner"></span>', `${c.threadUpdate ? 'Updating thread in' : 'Filing to'} ${hdLabel(c.hd)}…`,
-          c.threadUpdate ? 'This thread is saved there and this email is newer. Replacing the saved copy.'
+          c.compose ? 'Adding the HD number to the subject, saving a copy, then sending.'
+            : c.threadUpdate ? 'This thread is saved there and this email is newer. Replacing the saved copy.'
             : c.automatic ? 'HD number found in the subject. Saving the email and attachments.' : 'Saving the email and attachments.');
         break;
       case 'already':
@@ -763,6 +989,16 @@
           + (state.chooserOpen ? chooserHtml('File a copy to another project')
             : '<button type="button" id="other-btn" class="link-btn">File a copy to another project</button>');
         break;
+      case 'ready':
+        html = statusHtml('ok', '✓', `${hdLabel(c.hd)}`, 'The HD number is in the subject, so replies will be filed. To file this email now as well, use the button.')
+          + `<button type="button" id="yes-btn" class="btn-primary" ${hasFileLink() ? '' : 'disabled'}>File to ${esc(c.hd)} and send</button>`;
+        break;
+      case 'sent':
+        html = statusHtml('ok', '✓', `Filed to ${hdLabel(c.hd)}`,
+          `${esc(c.where || 'Emails')}${c.preview ? ' (preview, not saved)' : ''}<br>`
+          + (c.clickSend ? '<strong>Now click Send.</strong> The HD number is in the subject.' : c.preview ? 'HD number added to the subject. The email would now be sent.' : 'HD number added to the subject. Sending…')
+          + (c.note ? `<br>${esc(c.note)}` : ''));
+        break;
       case 'error':
         html = statusHtml('err', '!', `Not filed to ${hdLabel(c.hd)}`, esc(c.message))
           + `<button type="button" id="retry-btn" class="btn-primary">Try again</button>`
@@ -776,7 +1012,11 @@
               : c.noClue ? 'No HD number and no clear match. Type the HD number, or search by job name, address or client.'
                 : 'No HD number in this email. Pick the project.';
         html = statusHtml('warn', '?', 'File this email?', sub) + chooserHtml('');
+        if (state.compose) html = html.replace('Check the project and click File.', 'Check the project, then file and send.');
       }
+    }
+    if (state.compose && state.fromSend && !['filing', 'sent'].includes(c.kind)) {
+      html = '<p class="hold">Your email is on hold. Pick the project: the HD number is added, the email is filed and then sent. To send without filing, click Send again and choose Send Anyway.</p>' + html;
     }
     box.innerHTML = html;
     wireCard();

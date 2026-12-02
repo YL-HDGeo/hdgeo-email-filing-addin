@@ -10,7 +10,7 @@
            xmlns:mailappor="http://schemas.microsoft.com/office/mailappversionoverrides/1.0"
            xsi:type="MailApp">
   <Id>fe083cd3-00c3-4b32-a1b7-b5a4528a1ea4</Id>
-  <Version>0.2.0.0</Version>
+  <Version>0.3.0.0</Version>
   <ProviderName>HD Geo</ProviderName>
   <DefaultLocale>en-NZ</DefaultLocale>
   <DisplayName DefaultValue="HD Geo filing"/>
@@ -36,23 +36,37 @@
         <RequestedHeight>250</RequestedHeight>
       </DesktopSettings>
     </Form>
+    <Form xsi:type="ItemEdit">
+      <DesktopSettings>
+        <SourceLocation DefaultValue="https://yl-hdgeo.github.io/hdgeo-email-filing-addin/taskpane.html"/>
+      </DesktopSettings>
+    </Form>
   </FormSettings>
-  <Permissions>ReadItem</Permissions>
+  <Permissions>ReadWriteItem</Permissions>
   <Rule xsi:type="RuleCollection" Mode="Or">
     <Rule xsi:type="ItemIs" ItemType="Message" FormType="Read"/>
+    <Rule xsi:type="ItemIs" ItemType="Message" FormType="Edit"/>
   </Rule>
   <DisableEntityHighlighting>false</DisableEntityHighlighting>
 
   <VersionOverrides xmlns="http://schemas.microsoft.com/office/mailappversionoverrides" xsi:type="VersionOverridesV1_0">
     <VersionOverrides xmlns="http://schemas.microsoft.com/office/mailappversionoverrides/1.1" xsi:type="VersionOverridesV1_1">
       <Requirements>
-        <bt:Sets DefaultMinVersion="1.5">
+        <bt:Sets DefaultMinVersion="1.12">
           <bt:Set Name="Mailbox"/>
         </bt:Sets>
       </Requirements>
       <Hosts>
         <Host xsi:type="MailHost">
+          <!-- Runs the "File this?" check on Send. Web, new Outlook and Mac load the HTML page;
+               classic Outlook on Windows loads the JavaScript file directly. -->
+          <Runtimes>
+            <Runtime resid="SendCheck.Url">
+              <Override type="javascript" resid="SendCheckJs.Url"/>
+            </Runtime>
+          </Runtimes>
           <DesktopFormFactor>
+            <FunctionFile resid="SendCheck.Url"/>
             <ExtensionPoint xsi:type="MessageReadCommandSurface">
               <OfficeTab id="TabDefault">
                 <Group id="hdgeoFilingGroup">
@@ -75,6 +89,35 @@
                   </Control>
                 </Group>
               </OfficeTab>
+            </ExtensionPoint>
+            <!-- Writing an email: the same panel files and sends. The Send prompt opens it by this id. -->
+            <ExtensionPoint xsi:type="MessageComposeCommandSurface">
+              <OfficeTab id="TabDefault">
+                <Group id="hdgeoComposeGroup">
+                  <Label resid="GroupLabel"/>
+                  <Control xsi:type="Button" id="hdgeoComposeButton">
+                    <Label resid="ButtonLabel"/>
+                    <Supertip>
+                      <Title resid="ButtonLabel"/>
+                      <Description resid="ComposeTip"/>
+                    </Supertip>
+                    <Icon>
+                      <bt:Image size="16" resid="Icon16"/>
+                      <bt:Image size="32" resid="Icon32"/>
+                      <bt:Image size="80" resid="Icon80"/>
+                    </Icon>
+                    <Action xsi:type="ShowTaskpane">
+                      <SourceLocation resid="TaskpaneUrl"/>
+                    </Action>
+                  </Control>
+                </Group>
+              </OfficeTab>
+            </ExtensionPoint>
+            <ExtensionPoint xsi:type="LaunchEvent">
+              <LaunchEvents>
+                <LaunchEvent Type="OnMessageSend" FunctionName="onMessageSendHandler" SendMode="PromptUser"/>
+              </LaunchEvents>
+              <SourceLocation resid="SendCheck.Url"/>
             </ExtensionPoint>
           </DesktopFormFactor>
           <MobileFormFactor>
@@ -113,12 +156,15 @@
         </bt:Images>
         <bt:Urls>
           <bt:Url id="TaskpaneUrl" DefaultValue="https://yl-hdgeo.github.io/hdgeo-email-filing-addin/taskpane.html"/>
+          <bt:Url id="SendCheck.Url" DefaultValue="https://yl-hdgeo.github.io/hdgeo-email-filing-addin/commands.html"/>
+          <bt:Url id="SendCheckJs.Url" DefaultValue="https://yl-hdgeo.github.io/hdgeo-email-filing-addin/launchevent.js"/>
         </bt:Urls>
         <bt:ShortStrings>
           <bt:String id="GroupLabel" DefaultValue="HD Geo"/>
           <bt:String id="ButtonLabel" DefaultValue="HD Geo Filing"/>
         </bt:ShortStrings>
         <bt:LongStrings>
+          <bt:String id="ComposeTip" DefaultValue="File this email to an HD Geo project site and send it."/>
           <bt:String id="ButtonTip" DefaultValue="File this email to an HD Geo project site, or search filed emails."/>
         </bt:LongStrings>
       </Resources>

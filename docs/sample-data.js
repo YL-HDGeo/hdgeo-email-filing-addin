@@ -121,6 +121,14 @@ window.SampleData = {
       body: 'Site meeting to walk through the investigation locations.',
     },
     {
+      label: 'Writing a reply, no HD number (Send was clicked)',
+      compose: true,
+      messageId: 'c-1', conversationId: 'conv-gate2', itemClass: 'IPM.Note',
+      subject: 'RE: Site access next week', from: 'rhys@hdgeo.co.nz', fromName: 'Rhys Christian (you)',
+      to: ['tom@waikatobuilders.co.nz'], date: '2026-11-23',
+      body: 'Thanks Tom, I\'ll text you before we arrive on Monday.',
+    },
+    {
       label: 'Unknown sender',
       messageId: 'e-7', conversationId: 'conv-f', itemClass: 'IPM.Note',
       subject: 'Quick question', from: 'someone@gmail.com', fromName: 'A. Person',
