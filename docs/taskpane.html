@@ -42,9 +42,6 @@
       </header>
 
       <section id="view-main">
-        <div id="file-card" class="card" aria-live="polite"></div>
-        <div id="att-card" class="card" hidden aria-live="polite"></div>
-
         <div class="card ask">
           <label class="card-title" for="ask-input">Ask about filed emails</label>
           <form id="ask-form" class="ask-row" autocomplete="off">
@@ -56,6 +53,10 @@
           <div id="ask-answer" class="answer" hidden></div>
           <ul id="ask-results" class="results-list"></ul>
         </div>
+
+        <p class="section-label">Filing this email</p>
+        <div id="file-card" class="card" aria-live="polite"></div>
+        <div id="att-card" class="card" hidden aria-live="polite"></div>
       </section>
 
       <section id="view-settings" hidden>

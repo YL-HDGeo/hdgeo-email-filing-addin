@@ -15,6 +15,10 @@
   --warn-soft: #FFF6EA;
   --err: #8A1C24;
   --err-soft: #FDE7E9;
+  --search: #1F5F8B;
+  --search-dark: #164666;
+  --search-soft: #EDF4F9;
+  --search-line: #C7DBEA;
 }
 * { box-sizing: border-box; }
 body {
@@ -184,6 +188,17 @@ input:focus { outline: 2px solid var(--purple); outline-offset: 0; border-color:
   background: var(--purple); color: #fff; cursor: pointer;
 }
 .btn-ask:hover { background: var(--purple-dark); }
+/* Search sits at the top in blue, so it reads as separate from filing (purple). */
+.card.ask { background: var(--search-soft); border-color: var(--search-line); border-left: 4px solid var(--search); }
+.card.ask .card-title { color: var(--search-dark); }
+.card.ask input { border-color: var(--search-line); }
+.card.ask .btn-ask { background: var(--search); }
+.card.ask .btn-ask:hover { background: var(--search-dark); }
+.card.ask .btn-ask:disabled { background: #D3DEE6; color: var(--muted); }
+.section-label {
+  margin: 16px 12px 0; font-size: 11px; font-weight: 700; letter-spacing: .06em;
+  text-transform: uppercase; color: var(--purple);
+}
 .btn-ask:disabled { background: #DDD6E0; color: var(--muted); cursor: default; }
 .chips { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 8px; }
 .chips:empty { display: none; }
@@ -219,6 +234,9 @@ input:focus { outline: 2px solid var(--purple); outline-offset: 0; border-color:
 .crumb.current { color: var(--ink); font-weight: 700; padding: 2px 4px; }
 .crumb-sep { color: var(--muted); }
 .results-list { list-style: none; margin: 8px 0 0; padding: 0; }
+/* Search results scroll inside the search box, so filing stays in reach below. */
+.card.ask .results-list { max-height: 340px; overflow-y: auto; padding-right: 4px; }
+.card.ask .results-list a { color: var(--search-dark); }
 .results-list li { border-top: 1px solid var(--line); padding: 8px 0; }
 .results-list a { color: var(--purple-dark); font-weight: 700; text-decoration: none; display: block; overflow-wrap: anywhere; }
 .results-list a:hover { text-decoration: underline; }

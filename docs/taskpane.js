@@ -837,12 +837,20 @@
   // ---------- Project names ----------
   // Looked up once per HD number from the project site's title (via the search flow),
   // e.g. HD4156 -> "Sandbox Testing for HD Geo". Dash jobs use the main project's name.
+  // Names found before are remembered on this computer, so they show straight away.
+  const NAMES_KEY = 'hdgeoProjectNames';
   state.names = {};
+  state.savedNames = (() => { try { return JSON.parse(localStorage.getItem(NAMES_KEY) || '{}') || {}; } catch (e) { return {}; } })();
+  const rememberName = (b, n) => {
+    state.savedNames[b] = n;
+    try { localStorage.setItem(NAMES_KEY, JSON.stringify(state.savedNames)); } catch (e) { /* storage off */ }
+  };
   const baseHd = hd => String(hd || '').toUpperCase().replace(/-\d+$/, '');
   function projectName(hd) {
     const p = projectByHd(hd);
     if (p && p.jobName) return p.jobName;
-    return state.names[baseHd(hd)] || '';
+    const b = baseHd(hd);
+    return state.names[b] || state.savedNames[b] || '';
   }
   function hdLabel(hd) {
     const n = projectName(hd);
@@ -857,7 +865,11 @@
       .then(rows => {
         const hit = rows.find(r => new RegExp(`^\\s*HD\\s?${num}(?!\\d)`, 'i').test(r.SiteTitle || ''));
         if (hit) {
-          state.names[b] = jobFromSiteTitle(hit.SiteTitle);
+          const fresh = jobFromSiteTitle(hit.SiteTitle);
+          const changed = fresh !== (state.savedNames[b] || '');
+          state.names[b] = fresh;
+          if (fresh) rememberName(b, fresh);
+          if (!changed) return;   // already showing the remembered name
           renderCard();
           if (state.att) renderAttachments();
         }
