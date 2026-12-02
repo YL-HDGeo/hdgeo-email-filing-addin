@@ -79,6 +79,11 @@ window.SampleData = {
       subject: 'HD4188 – updated site plan', from: 'tom@waikatobuilders.co.nz', fromName: 'Tom Walker',
       to: ['rhys@hdgeo.co.nz'], date: '2026-11-23',
       body: 'Hi Rhys, the architect has moved the garage. Updated site plan attached.',
+      attachments: [
+        { id: 'a1', name: 'Site plan rev C.pdf', size: 2400000 },
+        { id: 'a2', name: 'Garage elevations.dwg', size: 860000 },
+        { id: 'a3', name: 'Drone survey.zip', size: 41000000 },
+      ],
     },
     {
       label: 'Client reply, no HD number (same thread)',

@@ -464,7 +464,178 @@
 
   // ---------- The file card ----------
 
-  function setCard(card) { state.card = card; renderCard(); }
+  function setCard(card) {
+    state.card = card;
+    renderCard();
+    // Attachments can be saved once the email's project is known.
+    if ((card.kind === 'filed' || card.kind === 'already') && card.hd) showAttachments(card.hd);
+    else hideAttachments();
+  }
+
+  // ---------- Save attachments to a project folder ----------
+  //
+  // Lists the email's files (no inline images), lets the person tick some and pick a
+  // project folder (top level, plus one level down), then sends them to the filing flow
+  // (mode 'attachments'). A file with the same name is replaced; the old one stays in
+  // SharePoint's version history.
+
+  const MAX_ATT = 25 * 1024 * 1024;
+  const fmtSize = n => (n > 1048576 ? (n / 1048576).toFixed(1) + ' MB' : Math.max(1, Math.round(n / 1024)) + ' KB');
+
+  function emailAttachments() {
+    if (state.mode === 'preview') return (state.email && state.email.attachments) || [];
+    const item = Office.context.mailbox.item;
+    return ((item && item.attachments) || [])
+      .filter(a => !a.isInline && a.attachmentType !== 'cloud')
+      .map(a => ({ id: a.id, name: a.name, size: a.size || 0, type: a.attachmentType }));
+  }
+
+  function hideAttachments() { const box = $('att-card'); if (box) { box.hidden = true; box.innerHTML = ''; } state.att = null; }
+
+  function showAttachments(hd) {
+    const files = emailAttachments();
+    if (!files.length || !hasFileLink()) { hideAttachments(); return; }
+    if (state.att && state.att.hd === hd && state.att.email === state.email) { renderAttachments(); return; }
+    state.att = { hd, email: state.email, files, ticked: {}, top: null, subs: {}, open: null, target: null, status: '', busy: false };
+    renderAttachments();
+    loadFolders('', folders => {
+      if (!state.att || state.att.hd !== hd) return;
+      state.att.top = folders;
+      renderAttachments();
+    });
+  }
+
+  // cb(folders or null). path '' = the project's top level (or the dash job's folder).
+  function loadFolders(path, cb) {
+    if (state.mode === 'preview') {
+      const sample = path ? ['Revisions', 'Superseded'] : ['00 Admin', '01 Emails', '02 Drawings', '03 Site data', '04 Lab results', '05 Outputs'];
+      setTimeout(() => cb(sample.map(n => ({ Name: n, path: (path || '/Shared Documents') + '/' + n }))), 300);
+      return;
+    }
+    fetch(fileUrl(), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ mode: 'folders', hdNumber: state.att.hd, path }),
+    })
+      .then(r => (r.ok ? r.json() : null))
+      .then(res => {
+        if (res && res.siteUrl && state.att) state.att.siteUrl = res.siteUrl;
+        const base = (res && res.base) || path || '/Shared Documents';
+        cb(res ? (res.folders || [])
+          .filter(f => f.Name && !/^(Forms|_)/i.test(f.Name))
+          .map(f => ({ Name: f.Name, path: f.path || `${base}/${f.Name}` })) : null);
+      })
+      .catch(() => cb(null));
+  }
+
+  const shortPath = p => String(p || '').replace(/^\/?Shared Documents\/?/, '').replace(/\//g, ' › ') || 'project folder';
+
+  function renderAttachments() {
+    const box = $('att-card');
+    const a = state.att;
+    if (!box || !a) return;
+    box.hidden = false;
+    const files = a.files.map((f, i) => {
+      const big = f.size > MAX_ATT;
+      return `<label class="att-file${big ? ' big' : ''}">
+        <input type="checkbox" data-i="${i}" ${a.ticked[i] ? 'checked' : ''} ${big || a.busy ? 'disabled' : ''} />
+        <span class="att-name">${esc(f.name)}</span>
+        <span class="att-size">${big ? 'too large, save from SharePoint' : fmtSize(f.size)}</span></label>`;
+    }).join('');
+    const chip = (f, sub) => `<button type="button" class="folder-chip${sub ? ' sub' : ''}${a.target === f.path ? ' selected' : ''}" data-path="${esc(f.path)}" data-sub="${sub ? 1 : 0}" ${a.busy ? 'disabled' : ''}>${esc(f.Name)}</button>`;
+    let folders;
+    if (a.top === null) folders = '<p class="empty"><span class="spinner dark"></span> Loading project folders…</p>';
+    else if (!a.top || !a.top.length) folders = '<p class="empty">Could not load the project folders.</p>';
+    else {
+      folders = a.top.map(f => chip(f, false)
+        + (a.open === f.path
+          ? `<div class="folder-subs">${a.subs[f.path] === undefined ? '<span class="empty">Loading…</span>'
+            : (a.subs[f.path] || []).map(s => chip(s, true)).join('') || '<span class="empty">No subfolders</span>'}</div>`
+          : '')).join('');
+    }
+    const n = Object.values(a.ticked).filter(Boolean).length;
+    box.innerHTML = `<p class="card-title">Save attachments</p>
+      <div class="att-list">${files}</div>
+      <p class="label">Save to a project folder</p>
+      <div class="folder-list">${folders}</div>
+      <button type="button" id="att-save" class="btn-primary" ${!n || !a.target || a.busy ? 'disabled' : ''}>
+        ${a.busy ? 'Saving…' : n && a.target ? `Save ${n} file${n === 1 ? '' : 's'} to ${esc(shortPath(a.target))}` : 'Tick files and pick a folder'}</button>
+      ${a.status ? `<p class="help att-status">${a.status}</p>` : ''}`;
+
+    box.querySelectorAll('input[type=checkbox]').forEach(cb => cb.addEventListener('change', () => {
+      a.ticked[cb.dataset.i] = cb.checked; a.status = ''; renderAttachments();
+    }));
+    box.querySelectorAll('.folder-chip').forEach(btn => btn.addEventListener('click', () => {
+      const p = btn.dataset.path;
+      a.target = p; a.status = '';
+      if (btn.dataset.sub === '0') {
+        a.open = p;
+        if (a.subs[p] === undefined) loadFolders(p, subs => { if (state.att === a) { a.subs[p] = subs || []; renderAttachments(); } });
+      }
+      renderAttachments();
+    }));
+    const save = $('att-save');
+    if (save) save.addEventListener('click', saveAttachments);
+  }
+
+  // Reads one attachment from Outlook. cb(err, base64, name)
+  function readAttachment(f, cb) {
+    if (state.mode === 'preview') { setTimeout(() => cb(null, btoa('sample'), f.name), 200); return; }
+    const item = Office.context.mailbox.item;
+    if (!item.getAttachmentContentAsync) { cb('This Outlook can\'t read attachments. Use new Outlook or Outlook on the web.'); return; }
+    item.getAttachmentContentAsync(f.id, r => {
+      if (r.status !== Office.AsyncResultStatus.Succeeded) { cb('Could not read ' + f.name); return; }
+      const v = r.value;
+      if (v.format === 'base64') cb(null, v.content, f.name);
+      else if (v.format === 'eml') cb(null, btoa(unescape(encodeURIComponent(v.content))), /\.(eml|msg)$/i.test(f.name) ? f.name : f.name + '.eml');
+      else cb('Can\'t save linked file ' + f.name);
+    });
+  }
+
+  function saveAttachments() {
+    const a = state.att;
+    const picks = a.files.filter((f, i) => a.ticked[i]);
+    if (!picks.length || !a.target) return;
+    a.busy = true; a.status = ''; renderAttachments();
+    const out = [];
+    const next = i => {
+      if (i >= picks.length) { send(); return; }
+      readAttachment(picks[i], (err, b64, name) => {
+        if (err) { a.busy = false; a.status = esc(err); renderAttachments(); return; }
+        out.push({ name: name.replace(/[\\/:*?"<>|#%]/g, '_'), contentBase64: b64 });
+        next(i + 1);
+      });
+    };
+    const send = () => {
+      if (state.mode === 'preview') {
+        setTimeout(() => { a.busy = false; a.ticked = {}; a.status = `✓ ${out.length} file${out.length === 1 ? '' : 's'} saved to ${esc(a.hd)} › ${esc(shortPath(a.target))} (preview, not saved)`; renderAttachments(); }, 600);
+        return;
+      }
+      fetch(fileUrl(), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ mode: 'attachments', hdNumber: a.hd, path: a.target, files: out }),
+      })
+        .then(r => r.text().then(t => ({ ok: r.ok, t })))
+        .then(({ ok, t }) => {
+          if (state.att !== a) return;
+          a.busy = false;
+          if (!ok) { a.status = 'Not saved. ' + esc(t || ''); renderAttachments(); return; }
+          let res = {};
+          try { res = JSON.parse(t); } catch (e) { /* ignore */ }
+          const site = res.siteUrl || a.siteUrl || '';
+          const link = site ? `${site}/Shared%20Documents/Forms/AllItems.aspx?id=${encodeURIComponent(new URL(site).pathname + a.target)}` : '';
+          a.ticked = {};
+          a.status = `✓ ${out.length} file${out.length === 1 ? '' : 's'} saved to ${esc(a.hd)} › ${esc(shortPath(a.target))}`
+            + (link ? ` · <a href="#" id="att-open">Open folder</a>` : '');
+          renderAttachments();
+          const op = $('att-open');
+          if (op) op.addEventListener('click', ev => { ev.preventDefault(); openLink(link); });
+        })
+        .catch(() => { a.busy = false; a.status = 'Could not reach the filing flow.'; renderAttachments(); });
+    };
+    next(0);
+  }
 
   function optionHtml(project, why) {
     const closed = /completed|cancelled|closed/i.test(project.status || '')

@@ -198,6 +198,19 @@ input:focus { outline: 2px solid var(--purple); outline-offset: 0; border-color:
 .results-list li.best { border-top: 0; background: #FFF8F0; border: 1.5px solid var(--orange); border-radius: 8px; padding: 8px 10px; margin-top: 8px; }
 .best-tag { display: inline-block; font-size: 11px; font-weight: 700; color: #fff; background: var(--orange); border-radius: 999px; padding: 1px 8px; margin-bottom: 4px; }
 .results-list li.more-head { font-size: 12px; font-weight: 700; color: var(--muted); padding-top: 12px; border-top: 0; }
+.att-list { display: flex; flex-direction: column; gap: 4px; }
+.att-file { display: flex; align-items: center; gap: 8px; font-size: 13px; padding: 4px 6px; border-radius: 6px; cursor: pointer; }
+.att-file:hover { background: var(--tint); }
+.att-file.big { opacity: .6; cursor: default; }
+.att-name { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.att-size { color: var(--muted); font-size: 11px; white-space: nowrap; }
+.folder-list { display: flex; flex-wrap: wrap; gap: 6px; }
+.folder-chip { font: inherit; font-size: 12px; padding: 5px 10px; border-radius: 999px; border: 1.5px solid var(--line); background: #fff; color: var(--ink); cursor: pointer; }
+.folder-chip:hover { border-color: var(--purple); }
+.folder-chip.selected { background: var(--purple); border-color: var(--purple); color: #fff; }
+.folder-chip.sub { font-size: 11px; padding: 3px 8px; }
+.folder-subs { flex-basis: 100%; display: flex; flex-wrap: wrap; gap: 4px; padding: 4px 0 4px 14px; border-left: 2px solid var(--tint); }
+.att-status a { color: var(--purple); font-weight: 600; }
 .results-list { list-style: none; margin: 8px 0 0; padding: 0; }
 .results-list li { border-top: 1px solid var(--line); padding: 8px 0; }
 .results-list a { color: var(--purple-dark); font-weight: 700; text-decoration: none; display: block; overflow-wrap: anywhere; }
