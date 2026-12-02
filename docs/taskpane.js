@@ -498,7 +498,10 @@
     if (!files.length || !hasFileLink()) { hideAttachments(); return; }
     if (state.att && state.att.hd === hd && state.att.email === state.email) { renderAttachments(); return; }
     // crumbs: the folders opened so far (first = project top level). Files save into the last one.
-    state.att = { hd, email: state.email, files, ticked: {}, crumbs: [{ Name: hd, path: '' }], cache: {}, target: null, status: '', busy: false };
+    // All files start ticked, except ones too large to send.
+    const ticked = {};
+    files.forEach((f, i) => { if (f.size <= MAX_ATT) ticked[i] = true; });
+    state.att = { hd, email: state.email, files, ticked, crumbs: [{ Name: hd, path: '' }], cache: {}, target: null, status: '', busy: false };
     openFolder('');
   }
 
