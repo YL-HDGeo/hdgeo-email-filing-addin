@@ -60,17 +60,34 @@
   // ---------- Settings ----------
 
   const KEYS = { file: 'fileFlowUrl', search: 'searchFlowUrl', auto: 'autoFile', ask: 'askOnSend' };
+  // Outlook keeps add-in settings per mailbox. In someone else's inbox (e.g. Emily's) those
+  // are hers and empty, so a copy is also kept on this computer and used as the fallback.
+  const LOCAL = 'hdgeo.';
+  const localGet = k => { try { return localStorage.getItem(LOCAL + k); } catch (e) { return null; } };
+  const localSet = (k, v) => { try { if (v === '' || v == null) localStorage.removeItem(LOCAL + k); else localStorage.setItem(LOCAL + k, v); } catch (e) { /* storage off */ } };
   function getSetting(key) {
     try {
-      if (state.mode === 'outlook') return Office.context.roamingSettings.get(key);
+      if (state.mode === 'outlook') {
+        let v = null;
+        try { v = Office.context.roamingSettings.get(key); } catch (e) { v = null; }
+        if (v != null && v !== '') { if (localGet(key) !== v) localSet(key, v); return v; }
+        return localGet(key);
+      }
       return localStorage.getItem(key);
     } catch (e) { return null; }
   }
   function saveSettings(values, done) {
     if (state.mode === 'outlook') {
-      const rs = Office.context.roamingSettings;
-      Object.entries(values).forEach(([k, v]) => (v === '' || v == null ? rs.remove(k) : rs.set(k, v)));
-      rs.saveAsync(r => done(r.status === Office.AsyncResultStatus.Succeeded));
+      Object.entries(values).forEach(([k, v]) => localSet(k, v));
+      let rs = null;
+      try { rs = Office.context.roamingSettings; } catch (e) { rs = null; }
+      // In someone else's inbox, don't write the links into their mailbox.
+      if (!rs || state.owner) { done(true); return; }
+      try {
+        Object.entries(values).forEach(([k, v]) => (v === '' || v == null ? rs.remove(k) : rs.set(k, v)));
+        // The copy on this computer is already saved, so a failed mailbox save still counts.
+        rs.saveAsync(() => done(true));
+      } catch (e) { done(true); }
     } else {
       try {
         Object.entries(values).forEach(([k, v]) => (v === '' || v == null ? localStorage.removeItem(k) : localStorage.setItem(k, v)));

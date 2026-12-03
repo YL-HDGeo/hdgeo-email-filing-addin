@@ -29,7 +29,12 @@ function hdgeoGet(prop, cb) {
 }
 
 function hdgeoSetting(key) {
-  try { return Office.context.roamingSettings.get(key); } catch (e) { return null; }
+  // Mailbox settings first; in someone else's inbox they're empty, so fall back to the
+  // copy the panel keeps on this computer.
+  var v = null;
+  try { v = Office.context.roamingSettings.get(key); } catch (e) { v = null; }
+  if (v != null && v !== '') return v;
+  try { return window.localStorage ? window.localStorage.getItem('hdgeo.' + key) : null; } catch (e) { return null; }
 }
 
 // Is this thread already saved to a project? cb(true/false). Gives up after HDGEO_THREAD_MS.
