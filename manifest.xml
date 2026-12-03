@@ -10,7 +10,7 @@
            xmlns:mailappor="http://schemas.microsoft.com/office/mailappversionoverrides/1.0"
            xsi:type="MailApp">
   <Id>fe083cd3-00c3-4b32-a1b7-b5a4528a1ea4</Id>
-  <Version>0.3.2.0</Version>
+  <Version>0.3.3.0</Version>
   <ProviderName>HD Geo</ProviderName>
   <DefaultLocale>en-NZ</DefaultLocale>
   <DisplayName DefaultValue="HD Geo filing"/>
@@ -158,8 +158,8 @@
         </bt:Images>
         <bt:Urls>
           <bt:Url id="TaskpaneUrl" DefaultValue="https://yl-hdgeo.github.io/hdgeo-email-filing-addin/taskpane.html"/>
-          <bt:Url id="SendCheck.Url" DefaultValue="https://yl-hdgeo.github.io/hdgeo-email-filing-addin/commands.html"/>
-          <bt:Url id="SendCheckJs.Url" DefaultValue="https://yl-hdgeo.github.io/hdgeo-email-filing-addin/launchevent.js"/>
+          <bt:Url id="SendCheck.Url" DefaultValue="https://yl-hdgeo.github.io/hdgeo-email-filing-addin/commands.html?v=0.3.3"/>
+          <bt:Url id="SendCheckJs.Url" DefaultValue="https://yl-hdgeo.github.io/hdgeo-email-filing-addin/launchevent.js?v=0.3.3"/>
         </bt:Urls>
         <bt:ShortStrings>
           <bt:String id="GroupLabel" DefaultValue="HD Geo"/>

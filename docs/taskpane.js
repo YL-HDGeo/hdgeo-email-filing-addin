@@ -95,7 +95,7 @@
       } catch (e) { done(false); }
     }
   }
-  const APP_VERSION = '0.3.2 (03/12/2026)';
+  const APP_VERSION = '0.3.3 (03/12/2026)';
   // Where the filing link comes from right now (shown in Settings, to help with problems).
   function linkSource() {
     if (state.mode !== 'outlook') return 'preview';
@@ -342,6 +342,18 @@
 
   // ---------- Saved threads (Project Email Register) ----------
 
+  // Threads saved to a project, remembered on this computer so the send check can let a
+  // reply in a saved thread through at once, without asking the flow.
+  const THREADS_KEY = 'hdgeo.filedThreads';
+  function rememberThread(conversationId) {
+    if (!conversationId) return;
+    try {
+      const list = JSON.parse(localStorage.getItem(THREADS_KEY) || '[]').filter(c => c !== conversationId);
+      list.push(conversationId);
+      localStorage.setItem(THREADS_KEY, JSON.stringify(list.slice(-500)));
+    } catch (e) { /* storage off */ }
+  }
+
   // Asks the filing flow whether this thread is saved (no file is sent). cb(thread row or null).
   function checkThread(email, cb) {
     threadKeyOfOpenEmail(key => {
@@ -354,6 +366,7 @@
         .then(r => (r.ok ? r.json() : null))
         .then(res => {
           const rows = (res && (res.threads || [])) || [];
+          if (rows.length) rememberThread(email.conversationId);
           cb(rows.length ? rows[0] : null);
         })
         .catch(() => cb(null));
@@ -638,6 +651,7 @@
       if (token !== state.token) return;
       if (err) { setCard({ kind: 'error', hd, message: err }); return; }
       info = info || {};
+      rememberThread(email.conversationId);
       if (info.status === 'already') {
         // This email (or a newer one in the thread) is already saved: nothing new was saved.
         setCard({ kind: 'already', hd, where, by: info.FiledBy, at: info.LastReceived, sameMessage: !!info.sameMessage, added: info.added || [] });

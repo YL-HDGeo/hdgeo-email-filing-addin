@@ -8,7 +8,7 @@
 // Otherwise Outlook shows a prompt: "File to a project" (opens the panel to pick the
 // project, add the HD number, file and send), "Send Anyway" or "Don't Send".
 //
-// Never hold an email up: if anything fails or takes longer than ~4.5 seconds, the email
+// Never hold an email up: if anything fails or takes longer than ~3 seconds, the email
 // is sent as normal.
 //
 // Keep this file plain (no imports, no modern syntax extras): classic Outlook on
@@ -16,8 +16,8 @@
 
 var HDGEO_DOMAIN = /@hdgeo\.co\.nz$/i;
 var HD_IN_SUBJECT = /\bHD\s?\d{3,5}\b/i;
-var HDGEO_WATCHDOG_MS = 4500;   // give up and send after this long (Outlook warns at ~5 s)
-var HDGEO_THREAD_MS = 2500;     // wait this long for the "already saved?" check
+var HDGEO_WATCHDOG_MS = 3000;   // give up and send after this long (Outlook warns at ~5 s, load time included)
+var HDGEO_THREAD_MS = 1800;     // wait this long for the "already saved?" check
 
 function hdgeoGet(prop, cb) {
   try {
@@ -35,6 +35,15 @@ function hdgeoSetting(key) {
   try { v = Office.context.roamingSettings.get(key); } catch (e) { v = null; }
   if (v != null && v !== '') return v;
   try { return window.localStorage ? window.localStorage.getItem('hdgeo.' + key) : null; } catch (e) { return null; }
+}
+
+// Threads the panel saw saved to a project, kept on this computer (instant answer).
+function hdgeoThreadKnown(conversationId) {
+  try {
+    var list = JSON.parse(window.localStorage.getItem('hdgeo.filedThreads') || '[]');
+    for (var i = 0; i < list.length; i++) if (list[i] === conversationId) return true;
+  } catch (e) { /* storage off */ }
+  return false;
 }
 
 // Is this thread already saved to a project? cb(true/false). Gives up after HDGEO_THREAD_MS.
@@ -110,6 +119,7 @@ function onMessageSendHandler(event) {
               if (!outside.length) { allow(); return; }
               var conv = item.conversationId;
               if (!conv) { ask(); return; }
+              if (hdgeoThreadKnown(conv)) { allow(); return; }
               hdgeoThreadSaved(flowUrl, conv, function (saved) { if (saved) allow(); else ask(); });
             } catch (e) { allow(); }
           });
