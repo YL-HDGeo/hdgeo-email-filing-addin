@@ -176,9 +176,28 @@
 
   // ---------- Reading the email ----------
 
+  // Whose mailbox is this? Empty for your own; the owner's address in a shared or
+  // delegated inbox (e.g. Yiling working in Emily's inbox).
+  state.owner = '';
+  function readOwner(item) {
+    state.owner = '';
+    try {
+      if (!item || !item.getSharedPropertiesAsync) return;
+      item.getSharedPropertiesAsync(r => {
+        if (r.status === Office.AsyncResultStatus.Succeeded && r.value && r.value.owner) state.owner = String(r.value.owner).toLowerCase();
+      });
+    } catch (e) { /* not shared */ }
+  }
+  // Recorded in the register as who filed it, e.g. "yiling@hdgeo.co.nz (for emily@hdgeo.co.nz)".
+  function filedByValue() {
+    const me = ((Office.context.mailbox.userProfile || {}).emailAddress || '').toLowerCase();
+    return state.owner && state.owner !== me ? `${me} (for ${state.owner})` : me;
+  }
+
   function loadOutlookEmail() {
     const item = Office.context.mailbox.item;
     if (!item) return;
+    readOwner(item);
     const addr = a => (a && a.emailAddress) || '';
     showEmail({
       messageId: item.itemId,
@@ -203,7 +222,9 @@
     const item = Office.context.mailbox.item;
     const addr = a => (a && a.emailAddress) || '';
     const me = Office.context.mailbox.userProfile || {};
-    Promise.all([getAsyncP(item.subject), getAsyncP(item.to), getAsyncP(item.cc)]).then(([subject, to, cc]) => {
+    readOwner(item);
+    // "From" can be someone else's mailbox (sending from Emily's inbox), so read it from the email.
+    Promise.all([getAsyncP(item.subject), getAsyncP(item.to), getAsyncP(item.cc), getAsyncP(item.from)]).then(([subject, to, cc, from]) => {
       showEmail({
         compose: true,
         messageId: 'compose',
@@ -211,8 +232,8 @@
         itemType: item.itemType,
         itemClass: 'IPM.Note',
         subject: subject || '',
-        from: me.emailAddress || '',
-        fromName: me.displayName || '',
+        from: (from && from.emailAddress) || me.emailAddress || '',
+        fromName: (from && from.displayName) || me.displayName || '',
         to: (to || []).map(addr),
         cc: (cc || []).map(addr),
         date: new Date().toISOString(),
@@ -632,7 +653,7 @@
         conversationId: email.conversationId,
         threadKey,
         internetMessageId: email.internetMessageId || '',
-        filedBy: (Office.context.mailbox.userProfile || {}).emailAddress || '',
+        filedBy: filedByValue(),
       };
       const post = body => fetch(fileUrl(), {
         method: 'POST',
@@ -745,7 +766,9 @@
         return next(0).then(() => { out.files = files; out.big = big; });
       })
       .then(() => {
-        const me = Office.context.mailbox.userProfile || {};
+        const me = state.email && state.email.from
+          ? { displayName: state.email.fromName, emailAddress: state.email.from }
+          : (Office.context.mailbox.userProfile || {});
         const id = `<hdgeo-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}@hdgeo.co.nz>`;
         const boundary = 'hdgeo-' + Math.random().toString(36).slice(2);
         const lines = [`From: ${hdrAddr({ displayName: me.displayName, emailAddress: me.emailAddress })}`];
@@ -806,7 +829,7 @@
             conversationId: o.conversationId,
             threadKey: '',
             internetMessageId: o.messageId,
-            filedBy: o.from,
+            filedBy: filedByValue(),
             emlBase64: o.eml,
           }),
         }).catch(() => { throw new Error('Could not reach the filing flow. Check your connection and the link in Settings.'); });
