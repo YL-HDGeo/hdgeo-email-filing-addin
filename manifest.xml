@@ -10,7 +10,7 @@
            xmlns:mailappor="http://schemas.microsoft.com/office/mailappversionoverrides/1.0"
            xsi:type="MailApp">
   <Id>fe083cd3-00c3-4b32-a1b7-b5a4528a1ea4</Id>
-  <Version>0.3.3.0</Version>
+  <Version>0.4.0.0</Version>
   <ProviderName>HD Geo</ProviderName>
   <DefaultLocale>en-NZ</DefaultLocale>
   <DisplayName DefaultValue="HD Geo filing"/>
@@ -58,13 +58,6 @@
       </Requirements>
       <Hosts>
         <Host xsi:type="MailHost">
-          <!-- Runs the "File this?" check on Send. Web, new Outlook and Mac load the HTML page;
-               classic Outlook on Windows loads the JavaScript file directly. -->
-          <Runtimes>
-            <Runtime resid="SendCheck.Url">
-              <Override type="javascript" resid="SendCheckJs.Url"/>
-            </Runtime>
-          </Runtimes>
           <DesktopFormFactor>
             <!-- Works in shared and delegated inboxes (e.g. Emily's inbox). -->
             <SupportsSharedFolders>true</SupportsSharedFolders>
@@ -115,12 +108,6 @@
                 </Group>
               </OfficeTab>
             </ExtensionPoint>
-            <ExtensionPoint xsi:type="LaunchEvent">
-              <LaunchEvents>
-                <LaunchEvent Type="OnMessageSend" FunctionName="onMessageSendHandler" SendMode="PromptUser"/>
-              </LaunchEvents>
-              <SourceLocation resid="SendCheck.Url"/>
-            </ExtensionPoint>
           </DesktopFormFactor>
           <MobileFormFactor>
             <ExtensionPoint xsi:type="MobileMessageReadCommandSurface">
@@ -158,8 +145,7 @@
         </bt:Images>
         <bt:Urls>
           <bt:Url id="TaskpaneUrl" DefaultValue="https://yl-hdgeo.github.io/hdgeo-email-filing-addin/taskpane.html"/>
-          <bt:Url id="SendCheck.Url" DefaultValue="https://yl-hdgeo.github.io/hdgeo-email-filing-addin/commands.html?v=0.3.3"/>
-          <bt:Url id="SendCheckJs.Url" DefaultValue="https://yl-hdgeo.github.io/hdgeo-email-filing-addin/launchevent.js?v=0.3.3"/>
+          <bt:Url id="SendCheck.Url" DefaultValue="https://yl-hdgeo.github.io/hdgeo-email-filing-addin/commands.html?v=0.4.0"/>
         </bt:Urls>
         <bt:ShortStrings>
           <bt:String id="GroupLabel" DefaultValue="HD Geo"/>

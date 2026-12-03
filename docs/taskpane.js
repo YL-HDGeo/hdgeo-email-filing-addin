@@ -95,7 +95,7 @@
       } catch (e) { done(false); }
     }
   }
-  const APP_VERSION = '0.3.3 (03/12/2026)';
+  const APP_VERSION = '0.4.0 (03/12/2026)';
   // Where the filing link comes from right now (shown in Settings, to help with problems).
   function linkSource() {
     if (state.mode !== 'outlook') return 'preview';
@@ -120,7 +120,6 @@
       $('flow-url').value = fileUrl();
       $('search-url').value = searchUrl();
       $('auto-file').checked = autoOn();
-      $('ask-send').checked = askOn();
       $('settings-help').textContent = 'Treat these links like passwords: anyone who has them can file or search project emails.';
       $('settings-version').textContent = `Version ${APP_VERSION} · ${linkSource()}`;
     }
@@ -135,7 +134,7 @@
         $('settings-help').textContent = 'One of those doesn\'t look like a Power Automate flow link. Copy the HTTP URL from the flow\'s trigger.';
         return;
       }
-      saveSettings({ [KEYS.file]: f, [KEYS.search]: s, [KEYS.auto]: $('auto-file').checked ? '1' : '0', [KEYS.ask]: $('ask-send').checked ? '1' : '0' }, ok => {
+      saveSettings({ [KEYS.file]: f, [KEYS.search]: s, [KEYS.auto]: $('auto-file').checked ? '1' : '0' }, ok => {
         $('settings-help').textContent = ok ? 'Saved.' : 'Could not save. Try again.';
         if (ok) setTimeout(() => { openSettings(false); if (state.compose && state.mode === 'outlook') loadComposeEmail(); else if (state.email) showEmail(state.email); }, 500);
       });

@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>HD Geo filing</title>
   <script src="https://appsforoffice.microsoft.com/lib/1/hosted/office.js"></script>
-  <link rel="stylesheet" href="taskpane.css?v=0.3.3" />
+  <link rel="stylesheet" href="taskpane.css?v=0.4.0" />
 </head>
 <body>
   <div class="layout">
@@ -68,7 +68,6 @@
           <label class="label" for="search-url">Search flow link</label>
           <input id="search-url" type="password" placeholder="HTTP URL of 'Email filing - Search'" autocomplete="off" />
           <label class="check"><input type="checkbox" id="auto-file" checked /> File automatically when the subject has one HD number</label>
-          <label class="check"><input type="checkbox" id="ask-send" checked /> When I send an email outside HD Geo with no HD number, ask me to file it</label>
           <button id="save-settings" class="btn-primary" type="button">Save</button>
           <p id="settings-version" class="help"></p>
           <p id="settings-help" class="help">Saved in your own Outlook settings only. Treat these links like passwords: anyone who has them can file or search project emails.</p>
@@ -77,8 +76,8 @@
     </main>
   </div>
 
-  <script src="matching.js?v=0.3.3"></script>
-  <script src="sample-data.js?v=0.3.3"></script>
-  <script src="taskpane.js?v=0.3.3"></script>
+  <script src="matching.js?v=0.4.0"></script>
+  <script src="sample-data.js?v=0.4.0"></script>
+  <script src="taskpane.js?v=0.4.0"></script>
 </body>
 </html>
