@@ -95,6 +95,18 @@
       } catch (e) { done(false); }
     }
   }
+  const APP_VERSION = '0.3.2 (03/12/2026)';
+  // Where the filing link comes from right now (shown in Settings, to help with problems).
+  function linkSource() {
+    if (state.mode !== 'outlook') return 'preview';
+    let mb = null;
+    try { mb = Office.context.roamingSettings.get(KEYS.file); } catch (e) { mb = null; }
+    const pc = localGet(KEYS.file);
+    const where = state.owner ? `in ${state.owner}'s inbox` : 'in your inbox';
+    if (mb) return `links from this mailbox, ${where}`;
+    if (pc) return `links saved on this computer, ${where}`;
+    return `no links found ${where}: paste them below and Save`;
+  }
   const fileUrl = () => getSetting(KEYS.file) || '';
   const searchUrl = () => getSetting(KEYS.search) || '';
   const autoOn = () => getSetting(KEYS.auto) !== '0';
@@ -109,7 +121,8 @@
       $('search-url').value = searchUrl();
       $('auto-file').checked = autoOn();
       $('ask-send').checked = askOn();
-      $('settings-help').textContent = 'Saved in your own Outlook settings only. Treat these links like passwords: anyone who has them can file or search project emails.';
+      $('settings-help').textContent = 'Treat these links like passwords: anyone who has them can file or search project emails.';
+      $('settings-version').textContent = `Version ${APP_VERSION} · ${linkSource()}`;
     }
   }
   function wireSettings() {
